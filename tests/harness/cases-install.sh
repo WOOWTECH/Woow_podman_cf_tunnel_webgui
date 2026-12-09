@@ -236,6 +236,83 @@ case_uninstall_runs_over_a_loopback_tailnet_session() {
   return "$A_FAILS"
 }
 
+# ---- the Cockpit settings page (scripts/settings.py, config/settings.json) -----------------
+# It finds this checkout through ~/.config/woow-cf-tunnel/package-dir; --dry-run writes nothing.
+case_install_records_the_package_dir() {
+  sandbox package-dir
+  env_file
+  t "$R/scripts/install.sh" --dry-run
+  tnot test -e "$HOME/.config/woow-cf-tunnel/package-dir"
+  t "$R/scripts/install.sh"
+  t test "$(cat "$HOME/.config/woow-cf-tunnel/package-dir")" = "$(cd "$R" && pwd -P)"
+  t test "$(stat -c %a "$HOME/.config/woow-cf-tunnel/package-dir")" = 600
+  return "$A_FAILS"
+}
+
+# 記錄等級 (CF_LOGLEVEL) reaches the unit. An env file from before the setting renders info,
+# what cloudflared ran with until now; a level cloudflared refuses is refused before anything
+# is staged.
+case_install_renders_the_log_level() {
+  sandbox log-level
+  env_file
+  set_env CF_LOGLEVEL debug
+  t "$R/scripts/install.sh" --stage
+  t has_line 'Environment=CF_LOGLEVEL=debug' "$(STAGED)/woow-cf-tunnel.container"
+  sed -i '/^CF_LOGLEVEL=/d' "$HOME/.config/woow-cf-tunnel/woow-cf-tunnel.env"
+  t "$R/scripts/install.sh" --stage
+  t has_line 'Environment=CF_LOGLEVEL=info' "$(STAGED)/woow-cf-tunnel.container"
+  printf 'CF_LOGLEVEL=verbose\n' >>"$HOME/.config/woow-cf-tunnel/woow-cf-tunnel.env"
+  tnot "$R/scripts/install.sh" --stage
+  return "$A_FAILS"
+}
+
+# scripts/settings-apply.sh is what the settings page runs after it saved the env file.
+case_settings_apply_before_the_first_install_does_nothing() {
+  sandbox settings-apply-fresh
+  env_file
+  set_env CF_LOGLEVEL debug
+  t "$R/scripts/settings-apply.sh"
+  tnot test -e "$(QDIR)/woow-cf-tunnel.container"
+  t test "$(calls 'podman build')" = 0
+  return "$A_FAILS"
+}
+
+# A stopped tunnel stays stopped: the new unit is installed and read at the next start.
+case_settings_apply_to_a_stopped_tunnel_keeps_it_stopped() {
+  sandbox settings-apply-stopped
+  env_file
+  t "$R/scripts/install.sh"
+  systemctl --user stop woow-cf-tunnel.service
+  set_env CF_LOGLEVEL warn
+  : >"$MOCK_STATE/calls.log"
+  t "$R/scripts/settings-apply.sh"
+  t has_line 'Environment=CF_LOGLEVEL=warn' "$(QDIR)/woow-cf-tunnel.container"
+  t test "$(cat "$MOCK_STATE/units/woow-cf-tunnel.service/active")" = 0
+  t test "$(calls 'systemctl --user (start|restart)')" = 0
+  t test "$(calls 'systemd-run')" = 0
+  return "$A_FAILS"
+}
+
+# A running tunnel is restarted only by upgrade.sh's own detached watchdog (gate, soak,
+# rollback); settings-apply.sh follows it, so the settings page sees the real outcome.
+case_settings_apply_restarts_a_running_tunnel_through_upgrade() {
+  sandbox settings-apply-running
+  export MOCK_SCENARIO=happy GATE_TIMEOUT=8 POLL=1 SOAK_SECONDS=4 SOAK_POLL=1 RESTORE_TIMEOUT=6 \
+    CURL_PUBLIC_TIMEOUT=1 EXPECT_CONNS=4 MOCK_WARMUP=2
+  env_file
+  t "$R/scripts/install.sh"
+  echo 10 >"$MOCK_STATE/new_ready_calls" # the running tunnel is warmed up
+  set_env CF_LOGLEVEL debug
+  : >"$MOCK_STATE/calls.log"
+  local out
+  out=$("$R/scripts/settings-apply.sh" 2>&1) || { echo "  settings-apply.sh failed:"; tail -n 20 <<<"$out"; A_FAILS=$((A_FAILS + 1)); }
+  t grep -q 'SUCCESS' <<<"$out"
+  t has_line 'Environment=CF_LOGLEVEL=debug' "$(QDIR)/woow-cf-tunnel.container"
+  t test "$(calls 'systemd-run --user .*--unit=woow-cf-tunnel-upgrade-')" = 1
+  t test "$(cat "$MOCK_STATE/units/woow-cf-tunnel.service/active")" = 1
+  return "$A_FAILS"
+}
+
 # shellcheck disable=SC2034 # read by run-all.sh
 INSTALL_CASES=(
   case_install_first_run_creates_env_and_stops
@@ -253,4 +330,9 @@ INSTALL_CASES=(
   case_uninstall_purge_with_no_metrics_endpoint
   case_uninstall_refuses_over_a_tunnel_ssh_session
   case_uninstall_runs_over_a_loopback_tailnet_session
+  case_install_records_the_package_dir
+  case_install_renders_the_log_level
+  case_settings_apply_before_the_first_install_does_nothing
+  case_settings_apply_to_a_stopped_tunnel_keeps_it_stopped
+  case_settings_apply_restarts_a_running_tunnel_through_upgrade
 )

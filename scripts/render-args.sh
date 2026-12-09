@@ -4,7 +4,7 @@
 # scripts/lib/quadlet-lib.sh), so CI renders exactly what a host gets.
 #
 #   render_args <envfile>  validate the loaded env (ql_env_load it first) and set
-#                          RENDER_ARGS=(CF_IMAGE=<ref>)
+#                          RENDER_ARGS=(CF_IMAGE=<ref> CF_LOGLEVEL=<level>)
 #   cf_image_ref           print localhost/woow-cf-tunnel:<VERSION>-<git-sha12>[-dirty]
 #
 # WOOW_CF_IMAGE overrides the computed image (install.sh / upgrade.sh --image), for
@@ -41,6 +41,9 @@ _cf_port() {
   ((10#$2 >= 1024 && 10#$2 <= 65535)) || ql_die "$1: port $2 is outside 1024-65535"
 }
 
+# cf_log_level: CF_LOGLEVEL from the loaded env, info when an older env file lacks it
+cf_log_level() { ql_env_get CF_LOGLEVEL info; }
+
 # cf_validate_env: every value that reaches a unit or the nginx config (dies on the first bad one)
 cf_validate_env() {
   local gui metrics vol listen ht
@@ -57,6 +60,8 @@ cf_validate_env() {
   ql_assert_match AUTH_LISTEN "$listen" '(127\.0\.0\.1|0\.0\.0\.0|([0-9]{1,3}\.){3}[0-9]{1,3}):[0-9]{4,5}'
   _cf_port AUTH_LISTEN "${listen##*:}"
   ql_assert_match AUTH_HTPASSWD "$ht" '(%h|/)[A-Za-z0-9._/@+-]*'
+  # cloudflared refuses any other --loglevel value at start (and would restart in a loop)
+  ql_assert_match CF_LOGLEVEL "$(cf_log_level)" 'debug|info|warn|error|fatal'
   [[ $gui != "${metrics##*:}" ]] || ql_die "UVICORN_PORT and CF_METRICS_ADDR use the same port $gui"
   [[ $gui != "${listen##*:}" && ${metrics##*:} != "${listen##*:}" ]] \
     || ql_die "AUTH_LISTEN port ${listen##*:} collides with UVICORN_PORT or CF_METRICS_ADDR"
@@ -71,5 +76,6 @@ render_args() {
   ql_assert_match "image" "$img" "${CF_IMAGE_NAME//./\\.}:[A-Za-z0-9][A-Za-z0-9._-]*"
   [[ $img != *:latest ]] || ql_die "image $img: pin a version, not :latest"
   # shellcheck disable=SC2034 # RENDER_ARGS is read by the caller (install.sh, tests/dryrun.sh)
-  RENDER_ARGS=("CF_IMAGE=$img")
+  # CF_IMAGE stays first: install.sh reads it as RENDER_ARGS[0].
+  RENDER_ARGS=("CF_IMAGE=$img" "CF_LOGLEVEL=$(cf_log_level)")
 }

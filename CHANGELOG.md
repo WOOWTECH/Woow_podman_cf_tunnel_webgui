@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.3.0 — Cockpit settings page and a host log level
+
+**Added**
+- **Settings page contract (protocol v2).** The WOOWTECH Cockpit page Tools → Applications →
+  Cloudflare Tunnel → Settings can now show this package's settings, version, guide and this
+  changelog: `scripts/settings.py` starts the shared settings engine
+  `scripts/lib/woow_app_settings.py` (2.0.1, vendored byte-identical from WOOWTECH/Woow_cockpit
+  `app-settings/`), and `config/settings.json` declares the fields. `scripts/install.sh` records
+  the checkout in `~/.config/woow-cf-tunnel/package-dir` (0600) on every run except
+  `--dry-run`; `upgrade.sh` and `migrate-legacy.sh` stage through it, so they record it too.
+  The page needs the Cockpit side (Woow_cockpit app-settings engine and the generic settings
+  page) to appear.
+- **記錄等級 (log level), `CF_LOGLEVEL`.** cloudflared's `--loglevel` (`debug`, `info`, `warn`,
+  `error`, `fatal`) as a host setting, rendered into the unit as `Environment=CF_LOGLEVEL=` and
+  validated by `render-args.sh`. It is used while the GUI's own Config-page level stays at
+  `info`; a GUI level other than `info`, or a `--loglevel=` run parameter, still wins, and the
+  Config page says so. The default `info` keeps the cloudflared argv exactly as before, and an
+  env file from an earlier release (no `CF_LOGLEVEL`) renders `info`.
+- `scripts/settings-apply.sh`, what the settings page runs after it saved the env file: a
+  running tunnel goes through `scripts/upgrade.sh` (detached watchdog, gate, soak, automatic
+  rollback; the script follows it to the result), a stopped tunnel gets the new unit with
+  `scripts/install.sh --no-start` and stays stopped, and before the first install nothing runs.
+  Changing the level restarts the tunnel, so the page asks for confirmation first.
+
+**Changed**
+- `.gitignore` no longer ignores `config/settings.json`. The entry dated from when the app kept
+  its settings in `/app/config`; the app keeps them in `/data/settings.json`, and the path is now
+  the tracked settings-page manifest.
+
+**Tests**
+- `tests/test_app_settings.py`: the engine is the released 2.0.1 (sha256), the stub is
+  unchanged, the manifest passes the engine's own validation, and `get` / `apply` / the
+  background run work in a throwaway HOME with fake systemctl, systemd-run and podman, plus the
+  dispatch of `settings-apply.sh`. `tests/test_log_level.py`: the level precedence in both argv
+  builders. The harness runs `settings-apply.sh` against the real `install.sh` and `upgrade.sh`
+  (stopped, running, not installed), and `tests/dryrun.local.sh` pins the rendered
+  `CF_LOGLEVEL` and refuses a level cloudflared rejects.
+
 ## 1.2.1 — PaaS routes without Access seats
 
 - A subscription with zero Access seats can now link when its routes are explicitly public. Each protected route still requires an Access seat, a login method and a specific email allow policy.

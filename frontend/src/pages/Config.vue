@@ -170,6 +170,9 @@
             >
               <option v-for="lvl in LOG_LEVELS" :key="lvl" :value="lvl">{{ lvl }}</option>
             </select>
+            <p class="mt-1 text-xs text-gray-400">
+              維持 info 時使用主機的記錄等級（Cockpit「應用軟體 → 設定」的記錄等級，或 env 檔的 CF_LOGLEVEL）；選其他等級時以這裡為準。
+            </p>
           </div>
 
           <!-- Run Parameters -->

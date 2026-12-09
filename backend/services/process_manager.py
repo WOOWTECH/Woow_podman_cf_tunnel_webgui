@@ -97,6 +97,30 @@ def effective_metrics_addr() -> str:
     return metrics_addr() or DEFAULT_METRICS_ADDR
 
 
+DEFAULT_LOG_LEVEL = "info"
+# cloudflared --loglevel values (the same list as models.schemas.LogLevel).
+LOG_LEVELS = ("debug", "info", "warn", "error", "fatal")
+
+
+def host_log_level() -> str:
+    """The host's cloudflared log level: CF_LOGLEVEL, which the Quadlet unit
+    renders from ~/.config/woow-cf-tunnel/woow-cf-tunnel.env (the Cockpit
+    settings page writes it). Unset or unknown means cloudflared's own default,
+    info, which is what every host ran before the setting existed."""
+    value = (os.environ.get("CF_LOGLEVEL") or "").strip().lower()
+    return value if value in LOG_LEVELS else DEFAULT_LOG_LEVEL
+
+
+def effective_log_level(gui_level: "str | None") -> str:
+    """The level cloudflared gets. The GUI's own setting (Config page) wins
+    when it is not the default; a GUI left at info uses the host's level. A
+    --loglevel=... run parameter is appended after it by build_run_args, so it
+    wins over both."""
+    if gui_level and gui_level != DEFAULT_LOG_LEVEL:
+        return gui_level
+    return host_log_level()
+
+
 def build_run_args(
     mode: str,
     binary: str = "cloudflared",
@@ -154,7 +178,7 @@ def autostart_args(
         return build_run_args(
             mode="token", token_file=token_file, binary=binary,
             post_quantum=cfg.get("post_quantum", False),
-            log_level=cfg.get("log_level", "info"),
+            log_level=effective_log_level(cfg.get("log_level")),
             metrics=metrics,
             run_parameters=cfg.get("run_parameters") or [],
         )
@@ -163,7 +187,7 @@ def autostart_args(
             mode="local", binary=binary,
             tunnel_name=cfg.get("tunnel_name", ""),
             post_quantum=cfg.get("post_quantum", False),
-            log_level=cfg.get("log_level", "info"),
+            log_level=effective_log_level(cfg.get("log_level")),
             metrics=metrics,
             run_parameters=cfg.get("run_parameters") or [],
         )

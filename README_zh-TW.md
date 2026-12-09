@@ -101,11 +101,36 @@ unit 以 `Pull=never` 釘死該標籤（決策 D3）。之後改由 CI 發佈到
 | `CF_DATA_VOLUME` | `cf_data` | 要沿用或建立的 volume（既有部署沿用原本那個） |
 | `UVICORN_PORT` | `18000` | 介面/API 連接埠；unit 一律綁在 127.0.0.1 |
 | `CF_METRICS_ADDR` | `127.0.0.1:20241` | cloudflared `--metrics`，必須留在 loopback |
+| `CF_LOGLEVEL` | `info` | cloudflared `--loglevel`（`debug`、`info`、`warn`、`error`、`fatal`），網頁介面自己的記錄等級維持 `info` 時使用；見[設定頁](#設定頁cockpit) |
 | `AUTH_LISTEN` | `127.0.0.1:8888` | 選配 Basic-auth 代理的監聽位址 |
 | `AUTH_HTPASSWD` | `%h/.config/woow-cf-tunnel/htpasswd` | 其密碼檔 |
 
 這些值在安裝時寫進 unit 檔（決策 D2），容器本身不會讀這個檔案。改完之後，
 執行 `scripts/upgrade.sh`（隧道）或 `scripts/install.sh`（驗證代理）套用。
+
+### 設定頁（Cockpit）
+
+WOOWTECH Cockpit 的「**工具 → 應用軟體 → Cloudflare Tunnel → 設定**」會顯示這個套件自己的設定、
+版本與這份說明。它透過 `~/.config/woow-cf-tunnel/package-dir` 找到這個 checkout（每次執行
+`scripts/install.sh` 都會寫入，`--dry-run` 除外），並以你的帳號（不是 root）執行
+`scripts/settings.py`。`scripts/settings.py` 只負責啟動共用的設定引擎
+`scripts/lib/woow_app_settings.py`（協定 v2，從 WOOWTECH/Woow_cockpit 的 `app-settings/`
+逐位元組複製，請勿在這裡修改），欄位寫在 `config/settings.json`。
+
+| 欄位 | env 鍵 | 套用方式 |
+|---|---|---|
+| 記錄等級 | `CF_LOGLEVEL` | `scripts/settings-apply.sh` |
+
+Tunnel token、路由與執行參數仍在這個應用自己的網頁介面設定。cloudflared 實際使用的記錄等級，
+優先順序由高到低：執行參數（Run Parameters）裡的 `--loglevel=…`、網頁介面 Config 頁選的等級
+（不是 `info` 時）、`CF_LOGLEVEL`。加入這個設定以前的 env 檔沒有這個鍵，會以 `info` 產生
+unit，也就是 cloudflared 一直以來的等級。
+
+設定頁存好 env 檔之後，由 `scripts/settings-apply.sh` 在背景套用：隧道執行中時走
+`scripts/upgrade.sh`（背景監看程式重啟約 20–40 秒斷線、閘門檢查、觀察 600 秒、失敗自動回滾；
+整個約 15 分鐘，設定頁會等到結果）；隧道停止中時用 `scripts/install.sh --no-start` 只換上新的
+unit，隧道維持停止；還沒安裝過時什麼都不做。跟任何一次 `upgrade.sh` 一樣，如果你已經
+`git pull` 了新版本但還沒套用，這次也會一起部署。
 
 ### 開啟介面
 
@@ -248,9 +273,10 @@ scripts/migrate-legacy.sh --rollback    # 清理前都還可以手動回滾
 ```
 quadlet/          woow-cf-tunnel.container、woow-cf-tunnel-data.volume、render-vars
 quadlet/optional/ woow-cf-tunnel-auth.container（Basic-auth 代理）
-config/           woow-cf-tunnel.env.example、auth/auth-nginx.conf
+config/           woow-cf-tunnel.env.example、auth/auth-nginx.conf、settings.json（設定頁）
 scripts/          install、upgrade、uninstall、backup、restore、migrate-legacy、
-                  auth-passwd、healthcheck.py、render-args.sh、lib/
+                  auth-passwd、healthcheck.py、render-args.sh、settings.py、
+                  settings-apply.sh、lib/（quadlet-lib、cf-gate、woow_app_settings.py）
 backend/          FastAPI：routers/{config,tunnel,logs,health,setup}、
                   services/{process_manager,cloudflared_cli,token_store,config_builder,
                   config_manager,instances,validator}
@@ -268,7 +294,7 @@ CI 會比對雜湊（決策 D8）。請勿在這裡修改它。`scripts/lib/quad
 ```bash
 tests/dryrun.sh            # 套值 + podman 4.9.3 產生器 + systemd-analyze + 不變條件
 tests/harness/run-all.sh   # 以模擬的 podman/systemd 跑 install/migrate/upgrade/uninstall
-python -m pytest -m "not e2e" -q
+python -m pytest -m "not e2e" -q   # 含 tests/test_app_settings.py（設定頁合約）
 tests/smoke.sh             # 針對實際安裝
 ```
 

@@ -29,9 +29,10 @@ cf_check() {
     echo "FAIL cf-$name: dry-run"; failures=$((failures + 1)); return 0
   fi
 
-  local port metrics vol listen ht img es svc=$gen/woow-cf-tunnel.service
+  local port metrics lvl vol listen ht img es svc=$gen/woow-cf-tunnel.service
   port=$(_cf_env_of "$env" UVICORN_PORT)
   metrics=$(_cf_env_of "$env" CF_METRICS_ADDR)
+  lvl=$(_cf_env_of "$env" CF_LOGLEVEL info) # env files from before the setting render info
   vol=$(_cf_env_of "$env" CF_DATA_VOLUME)
   listen=$(_cf_env_of "$env" AUTH_LISTEN)
   ht=$(_cf_env_of "$env" AUTH_HTPASSWD)
@@ -45,6 +46,7 @@ cf_check() {
   has '--env UVICORN_HOST=127.0.0.1'
   has "--env UVICORN_PORT=$port"
   has "--env CF_METRICS_ADDR=$metrics"
+  has "--env CF_LOGLEVEL=$lvl"
   has '--health-cmd /usr/local/bin/cf-webui-healthcheck'
   has '--health-on-failure kill'
   has '--pull never'
@@ -109,5 +111,6 @@ cf_refuse "privileged GUI port" UVICORN_PORT=80
 cf_refuse "GUI and metrics on one port" CF_METRICS_ADDR=127.0.0.1:18000
 cf_refuse "auth proxy on the GUI port" AUTH_LISTEN=127.0.0.1:18000
 cf_refuse "volume name with a slash" CF_DATA_VOLUME=../cf_data
+cf_refuse "a log level cloudflared refuses" CF_LOGLEVEL=verbose
 cf_refuse "floating image tag" WOOW_CF_IMAGE=localhost/woow-cf-tunnel:latest
 cf_refuse "foreign image" WOOW_CF_IMAGE=docker.io/cloudflare/cloudflared:2026.6.1

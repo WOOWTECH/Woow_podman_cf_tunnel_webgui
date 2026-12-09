@@ -22,6 +22,9 @@
 # It never restarts a running woow-cf-tunnel.service (QL_HOLD_UNITS), and refuses to
 # rewrite its files while it runs: a restart drops the tunnel, which may carry your SSH
 # session. scripts/upgrade.sh applies such changes, detached, with automatic rollback.
+#
+# Every run except --dry-run records this checkout in ~/.config/woow-cf-tunnel/package-dir
+# for the Cockpit settings page (scripts/settings.py; scripts/settings-apply.sh applies it).
 # shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -65,7 +68,7 @@ while (($#)); do
     --stage-dir) STAGE_DIR=${2:?--stage-dir needs a value}; stage=1; shift ;;
     --no-start) no_start=1 ;;
     --dry-run) export QL_DRY_RUN=1 ;;
-    -h | --help) sed -n '2,24p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,27p' "$0"; exit 0 ;;
     *) ql_die "unknown option $1 (see --help)" ;;
   esac
   shift
@@ -92,6 +95,17 @@ ql_lock "$APP"
 
 # ---- 2. per-host settings (D2: rendered from the env file, never committed) ---------------
 ql_env_ensure "$REPO/config/$APP.env.example" "$ENV_FILE"
+# The Cockpit settings page (Tools > Applications) finds this checkout through package-dir and
+# runs its scripts/settings.py as this user. upgrade.sh and migrate-legacy.sh stage through
+# this script, so every path that installs from a checkout records it (0600, one line).
+record_package_dir() {
+  local dir=$HOME/.config/$APP
+  [[ -d $dir ]] || return 0
+  if ! (umask 077 && printf '%s\n' "$REPO" >"$dir/package-dir.tmp" && mv -f "$dir/package-dir.tmp" "$dir/package-dir"); then
+    ql_warn "cannot record this checkout in $dir/package-dir (the Cockpit settings page reads it)"
+  fi
+}
+((dry)) || record_package_dir
 if [[ $QL_ENV_CREATED == 1 ]]; then
   ql_info "review $ENV_FILE (CF_DATA_VOLUME must name the volume to adopt), then run $0 again"
   exit 0

@@ -109,12 +109,39 @@ The image is **built locally** from this checkout and tagged
 | `CF_DATA_VOLUME` | `cf_data` | the volume to adopt or create (existing deployments keep theirs) |
 | `UVICORN_PORT` | `18000` | GUI/API port; the unit always binds it to 127.0.0.1 |
 | `CF_METRICS_ADDR` | `127.0.0.1:20241` | cloudflared `--metrics`; must stay on loopback |
+| `CF_LOGLEVEL` | `info` | cloudflared `--loglevel` (`debug`, `info`, `warn`, `error`, `fatal`) while the GUI's own log level stays at `info`; see [Settings page](#settings-page-cockpit) |
 | `AUTH_LISTEN` | `127.0.0.1:8888` | optional Basic-auth proxy listen address |
 | `AUTH_HTPASSWD` | `%h/.config/woow-cf-tunnel/htpasswd` | its password file |
 
 Values are rendered into the unit files at install time (decision D2); the containers never
 read this file. After editing it, run `scripts/upgrade.sh` (tunnel) or `scripts/install.sh`
 (auth proxy).
+
+### Settings page (Cockpit)
+
+The WOOWTECH Cockpit page **Tools → Applications → Cloudflare Tunnel → Settings** shows the
+package's own settings, the version and these documents. It finds this checkout through
+`~/.config/woow-cf-tunnel/package-dir` (every `scripts/install.sh` run except `--dry-run`
+writes it) and runs `scripts/settings.py` as you, never as root. `scripts/settings.py` only
+starts the shared settings engine `scripts/lib/woow_app_settings.py` (protocol v2, vendored
+byte-identical from WOOWTECH/Woow_cockpit `app-settings/`; do not edit it here), and
+`config/settings.json` declares the fields.
+
+| Field | Env key | Applied by |
+|---|---|---|
+| 記錄等級 (log level) | `CF_LOGLEVEL` | `scripts/settings-apply.sh` |
+
+The tunnel token, routes and run parameters stay in this app's own GUI. Which log level
+cloudflared gets, highest first: a `--loglevel=...` run parameter, the GUI's Config page level
+when it is not `info`, then `CF_LOGLEVEL`. An env file from before this setting renders `info`,
+what cloudflared always ran with.
+
+After the page saves the env file, `scripts/settings-apply.sh` applies it in the background:
+a running tunnel goes through `scripts/upgrade.sh` (restart for ~20-40s from the detached
+watchdog, gate, 600s soak, automatic rollback; about 15 minutes in all, and the page waits for
+the result), a stopped tunnel gets the new unit with `scripts/install.sh --no-start` and stays
+stopped, and before the first install nothing runs. Like any `upgrade.sh`, this also deploys a
+commit you pulled but have not applied yet.
 
 ### Open the GUI
 
@@ -311,9 +338,10 @@ Running any script out of a host's pre-Quadlet deployment tree is refused outrig
 ```
 quadlet/          woow-cf-tunnel.container, woow-cf-tunnel-data.volume, render-vars
 quadlet/optional/ woow-cf-tunnel-auth.container (Basic-auth proxy)
-config/           woow-cf-tunnel.env.example, auth/auth-nginx.conf
+config/           woow-cf-tunnel.env.example, auth/auth-nginx.conf, settings.json (settings page)
 scripts/          install, upgrade, uninstall, backup, restore, migrate-legacy,
-                  auth-passwd, healthcheck.py, render-args.sh, lib/
+                  auth-passwd, healthcheck.py, render-args.sh, settings.py,
+                  settings-apply.sh, lib/ (quadlet-lib, cf-gate, woow_app_settings.py)
 backend/          FastAPI app: routers/{config,tunnel,logs,health,setup},
                   services/{process_manager,cloudflared_cli,token_store,config_builder,
                   config_manager,instances,validator}
@@ -332,7 +360,7 @@ copied here, never which version it actually is.
 ```bash
 tests/dryrun.sh            # render + podman 4.9.3 generator + systemd-analyze + invariants
 tests/harness/run-all.sh   # install/migrate/upgrade/uninstall against mocked podman+systemd
-python -m pytest -m "not e2e" -q
+python -m pytest -m "not e2e" -q   # includes tests/test_app_settings.py (the settings page contract)
 tests/smoke.sh             # against a real install
 ```
 

@@ -15,7 +15,8 @@ backend/static/
 # Runtime secrets
 .env
 config/.csrf_secret
-config/settings.json
+# config/settings.json is NOT runtime state any more: it is the Cockpit settings-page manifest
+# (tracked). The app keeps its own settings in /data/settings.json on the data volume.
 
 # IDE
 .vscode/

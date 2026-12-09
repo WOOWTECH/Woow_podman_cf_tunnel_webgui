@@ -42,6 +42,10 @@ Environment=UVICORN_HOST=127.0.0.1
 Environment=UVICORN_PORT=@@UVICORN_PORT@@
 # cloudflared --metrics address (loopback): /ready feeds the healthcheck below.
 Environment=CF_METRICS_ADDR=@@CF_METRICS_ADDR@@
+# cloudflared --loglevel while the GUI's own log level stays at its default (info); a GUI
+# level other than info, or a --loglevel= run parameter, wins. Set from the Cockpit
+# settings page (scripts/settings.py) or CF_LOGLEVEL in the env file.
+Environment=CF_LOGLEVEL=@@CF_LOGLEVEL@@
 # No --host/--port: uvicorn reads UVICORN_HOST / UVICORN_PORT.
 Exec=uvicorn backend.main:app
 

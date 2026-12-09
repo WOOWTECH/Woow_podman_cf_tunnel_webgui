@@ -25,7 +25,7 @@ from pathlib import Path
 
 from . import credentials
 from .config_builder import build_ingress_config, write_config_json
-from .process_manager import build_run_args, effective_metrics_addr
+from .process_manager import build_run_args, effective_log_level, effective_metrics_addr
 
 STOPPED_MARKER = ".tunnel_stopped"
 
@@ -107,7 +107,7 @@ async def write_ingress(cfg: dict, cli, data_dir: Path, route_dns: bool = True) 
 def build_args(cfg: dict, token_store, data_dir: Path) -> list[str]:
     common = dict(
         post_quantum=cfg.get("post_quantum", False),
-        log_level=cfg.get("log_level", "info"),
+        log_level=effective_log_level(cfg.get("log_level")),
         metrics=effective_metrics_addr(),
         run_parameters=cfg.get("run_parameters") or [],
     )
