@@ -27,6 +27,9 @@ import sys
 import tempfile
 import unittest
 
+# Importing the engine (load_engine) must not leave scripts/lib/__pycache__ in the checkout.
+sys.dont_write_bytecode = True
+
 REPO = Path(__file__).resolve().parent.parent
 ENGINE = REPO / 'scripts/lib/woow_app_settings.py'
 STUB = REPO / 'scripts/settings.py'
