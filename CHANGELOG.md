@@ -12,6 +12,7 @@
   `--dry-run`; `upgrade.sh` and `migrate-legacy.sh` stage through it, so they record it too.
   The page needs the Cockpit side (Woow_cockpit app-settings engine and the generic settings
   page) to appear.
+- Settings engine 2.0.2 (byte-identical to Woow_cockpit `app-settings/`, SHA-256 pinned by the tests): numbers beyond 2^53 are refused instead of failing the settings page; a podman failure shows a secret as unknown (`secret-unknown`) instead of not set, and clearing it is refused; apply checks the whole request and every env file it rewrites before the first secret is written, and a later failure says exactly what was stored (`partial`), which 重新套用 then applies; 重新套用 asks the run's confirmations again (`{"confirm": true}`). The tests' fake podman answers a missing secret with podman's own "no such secret" message.
 - **記錄等級 (log level), `CF_LOGLEVEL`.** cloudflared's `--loglevel` (`debug`, `info`, `warn`,
   `error`, `fatal`) as a host setting, rendered into the unit as `Environment=CF_LOGLEVEL=` and
   validated by `render-args.sh`. It is used while the GUI's own Config-page level stays at

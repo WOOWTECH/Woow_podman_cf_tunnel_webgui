@@ -4,7 +4,7 @@
 The Cockpit page (Tools > Applications > <app> > Settings) runs scripts/settings.py, a stub that only runs the shared
 engine vendored at scripts/lib/woow_app_settings.py, against config/settings.json. This test:
 
-  pins     the engine to the released 2.0.1 SHA-256 and the stub to the canonical one (Woow_cockpit app-settings/)
+  pins     the engine to the released 2.0.2 SHA-256 and the stub to the canonical one (Woow_cockpit app-settings/)
   checks   config/settings.json with the engine's own validation
   runs     the real commands in a throwaway HOME with fake systemctl, systemd-run and podman on PATH:
              get     a fresh HOME holding only the example env file(s): ok, schema 2, every field, no problem
@@ -34,10 +34,10 @@ REPO = Path(__file__).resolve().parent.parent
 ENGINE = REPO / 'scripts/lib/woow_app_settings.py'
 STUB = REPO / 'scripts/settings.py'
 MANIFEST = REPO / 'config/settings.json'
-# Woow_cockpit app-settings/VERSIONS: "2.0.1  <sha256>". Upgrading the engine = copy both files again and update
+# Woow_cockpit app-settings/VERSIONS: "2.0.2  <sha256>". Upgrading the engine = copy both files again and update
 # these two lines together.
-ENGINE_VERSION = '2.0.1'
-ENGINE_SHA256 = 'ababc5b1831f264f85ff916592e119a922e6016a6ec5eee2c84cd2df1d8adff8'
+ENGINE_VERSION = '2.0.2'
+ENGINE_SHA256 = '49c82a84629b1a7680e39255a2cf834c35451d9f8f536c2e1964fefe59ce376d'
 STUB_SHA256 = '5c7bd0a37490c10aa7caccb4b031130f44470ad69c2fc964aa977aef7e020ee7'
 
 # ---- this package -------------------------------------------------------------------------------------------------
@@ -81,6 +81,7 @@ if tool == 'systemctl':
 if tool == 'podman' and argv[:2] == ['secret', 'inspect']:
     labels = state['secrets'].get(argv[-1])
     if labels is None:
+        print('Error: no secret with name or id: no such secret', file=sys.stderr)
         sys.exit(125)
     print(json.dumps([{{'Spec': {{'Name': argv[-1], 'Labels': labels}}}}]))
     sys.exit(0)

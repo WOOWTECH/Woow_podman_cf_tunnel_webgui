@@ -12,7 +12,9 @@ its service helper as the app's owner, never as root:
                                      the values (a podman secret, or the env file, mode 0600), then, in the transient
                                      user unit <app>-settings-apply.service, run the package installer for install
                                      fields and try-restart the units runtime fields declare (a stopped app stays
-                                     stopped); {} runs the last failed or interrupted run again
+                                     stopped); {} runs the last failed or interrupted run again, and asks its
+                                     questions again: {"confirm": true} when the run changes a confirm_change field
+                                     or is an action with confirm
   settings.py action <id>            stdin {"confirm": true}: run a declared maintenance action the same way
   settings.py doc guide|changelog    a Markdown document of the package (at most 256 KiB)
   settings.py run                    (internal) the background run started by systemd-run
@@ -43,13 +45,19 @@ import time
 import unicodedata
 from urllib.parse import urlsplit
 
-ENGINE_VERSION = '2.0.1'
+ENGINE_VERSION = '2.0.2'
 PROTOCOL = 2
 MAX_INPUT = 64 * 1024
 MAX_MANIFEST = 256 * 1024
 MAX_ENV_FILE = 1024 * 1024
 MAX_DOC = 256 * 1024
 MAX_SMALL_FILE = 64 * 1024
+# The largest number a number field holds, in size: the Cockpit page reads numbers as JavaScript doubles, which keep
+# every integer up to 2^53 exact. A larger one (an apply request, a hand-edited env file) is refused, never converted.
+MAX_NUMBER = 2 ** 53
+MAX_NUMBER_TEXT = 64  # characters of a number in an env file; longer text is not a number
+# podman exits 125 for every error; only its message tells a missing secret (define.ErrNoSuchSecret) from a failure.
+NO_SUCH_SECRET = 'no such secret'
 LOG_TAIL_RUNNING, LOG_TAIL_FINAL, LOG_LINE_CHARS = 12, 40, 400
 DEFAULT_APPLY_TIMEOUT, DEFAULT_ACTION_TIMEOUT = 1800, 600
 
@@ -157,6 +165,16 @@ def _unique_keys(pairs):
 def strict_json(text):
     """json.loads without NaN/Infinity and without repeated keys."""
     return json.loads(text, object_pairs_hook=_unique_keys, parse_constant=_reject_constant)
+
+
+def finite_number(value):
+    """A JSON number a number field can hold: not a boolean, finite, at most MAX_NUMBER in size. Never raises:
+    math.isfinite() of an integer too large for a float raises OverflowError, so integers are only compared."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if isinstance(value, float) and not math.isfinite(value):
+        return False
+    return -MAX_NUMBER <= value <= MAX_NUMBER
 
 
 def within(path, base):
@@ -555,8 +573,8 @@ def _field(raw, where, manifest):
         for name in ('min', 'max', 'step'):
             if name in raw:
                 value = raw[name]
-                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-                    _bad(f'{where}.{name}', '必須是數字')
+                if not finite_number(value):
+                    _bad(f'{where}.{name}', f'必須是數字（絕對值最多 {MAX_NUMBER}）')
                 field[name] = value
         if 'min' in field and 'max' in field and field['min'] > field['max']:
             _bad(f'{where}.max', '不能小於 min')
@@ -675,7 +693,9 @@ def normalize(field, value, *, reserved, outside):
             raise wrong
         return value
     if kind == 'number':
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        # An integer is never passed to math.isfinite() (OverflowError above 1.8e308): integers are finite.
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or \
+                (isinstance(value, float) and not math.isfinite(value)):
             raise wrong
         if field['integer'] and isinstance(value, float):
             if not value.is_integer():
@@ -686,6 +706,8 @@ def normalize(field, value, *, reserved, outside):
             span = f'介於 {low} 到 {high}' if low is not None and high is not None else \
                 f'至少為 {low}' if low is not None else f'最多為 {high}'
             raise Refusal('out-of-range', f'{label(field)}必須{span}。', key)
+        if not finite_number(value):
+            raise Refusal('out-of-range', f'{label(field)}超出可以處理的範圍（絕對值最多 {MAX_NUMBER}）。', key)
         return value
     if kind == 'env_list':
         return normalize_env_list(field, value, reserved, outside)
@@ -761,12 +783,18 @@ def decode(field, raw):
             return raw == field['true_value'], None
         return raw, 'not-a-boolean'
     if kind == 'number':
+        # A number is short ASCII text. Anything else (hundreds of digits, full-width digits) is reported as it is
+        # and never converted: get must show the field so that the value can be fixed, whatever the file holds.
+        if len(raw) > MAX_NUMBER_TEXT or not raw.isascii():
+            return raw, 'not-a-number'
         try:
             number = int(raw, 10) if field['integer'] else float(raw)
         except ValueError:
             return raw, 'not-a-number'
-        if not math.isfinite(number):
+        if isinstance(number, float) and not math.isfinite(number):
             return raw, 'not-a-number'
+        if not finite_number(number):
+            return raw, 'invalid-value'
         try:
             normalize(field, number, reserved=frozenset(), outside=frozenset())
         except Refusal:
@@ -906,9 +934,9 @@ class EnvFile:
             return
         self._replace(lines)
 
-    def save(self):
-        """Atomic replacement (mode 0600), refused when the file is a symlink, or was changed or created by
-        someone else since it was read."""
+    def check(self):
+        """The refusals save() raises, without writing anything: apply runs it for every file it changes before its
+        first side effect (a podman secret), so that a refusal leaves everything as it was."""
         if not self.changed:
             return
         try:
@@ -924,8 +952,15 @@ class EnvFile:
         if current is not None and stat.S_ISLNK(current.st_mode):
             raise Refusal('symlink', f'{self.display} 是符號連結，基於安全不會使用。')
         if _signature(current) != _signature(self.info):
-            raise Refusal('env-file-changed', f'{self.display} 在套用時被其他程式修改了，沒有做任何變更；'
+            raise Refusal('env-file-changed', f'{self.display} 在套用時被其他程式修改了，這個檔案沒有被改寫；'
                           '請重新讀取設定後再試。')
+
+    def save(self):
+        """Atomic replacement (mode 0600), refused when the file is a symlink, or was changed or created by
+        someone else since it was read."""
+        if not self.changed:
+            return
+        self.check()
         write_atomic(self.path, ('\n'.join(self.lines) + '\n').encode('utf-8') if self.lines else b'')
         self.info, self.exists, self.changed = os.lstat(self.path), True, False
 
@@ -1005,18 +1040,20 @@ class Context:
         return out.strip() if code == 0 else ''
 
     def secret_set(self, name):
-        """True when the podman secret holds a value someone set; False when it is missing or a package placeholder
-        (label io.woowtech.placeholder=true); None when podman does not answer. Never asks for the value."""
-        code, out, _ = self.call(['podman', 'secret', 'inspect', name], timeout=30)
-        if code in (124, 127):
-            return None
-        if code != 0:
+        """True when the podman secret holds a value someone set; False when podman answers that there is no such
+        secret, or it is a package placeholder (label io.woowtech.placeholder=true); None for any other answer: podman
+        failed (a locked database, no runtime directory: exit 125 like a missing secret, so its message decides), did
+        not start, timed out or printed something unexpected. Never asks for the value."""
+        code, out, err = self.call(['podman', 'secret', 'inspect', name], timeout=30)
+        if code == 0:
+            try:
+                labels = (json.loads(out)[0].get('Spec') or {}).get('Labels') or {}
+                return labels.get(PLACEHOLDER_LABEL) != 'true'
+            except (ValueError, IndexError, AttributeError, TypeError, RecursionError):
+                return None
+        if code not in (124, 127) and NO_SUCH_SECRET in err.lower():
             return False
-        try:
-            labels = (json.loads(out)[0].get('Spec') or {}).get('Labels') or {}
-        except (ValueError, IndexError, AttributeError, TypeError):
-            return None
-        return labels.get(PLACEHOLDER_LABEL) != 'true'
+        return None
 
     def env_files(self):
         """{relative path: EnvFile} of every env file the manifest uses; the main one must exist."""
@@ -1143,20 +1180,36 @@ def pending_restart(ctx):
     return sorted({name for name in names if PENDING_UNIT.fullmatch(name)})[:50]
 
 
+def clean_status(status):
+    """The keys of a status file the engine writes, each only with the type the engine writes; a damaged or
+    hand-edited file cannot break get or a replay. An unknown state is idle."""
+    clean = {}
+    for key in STATUS_KEYS:
+        value = status.get(key)
+        if key in ('changes', 'restart', 'log_tail'):
+            fits = isinstance(value, list) and all(isinstance(item, str) for item in value)
+        elif key in ('install', 'again'):
+            fits = isinstance(value, bool)
+        elif key == 'exit_code':
+            fits = type(value) is int and -2 ** 31 <= value < 2 ** 31
+        else:
+            fits = isinstance(value, str)
+        if fits:
+            clean[key] = value
+    return clean if clean.get('state') in RUN_STATES else {'state': 'idle'}
+
+
 def apply_state(ctx):
     """The last background run; a queued or running one whose unit is gone was interrupted."""
     path = ctx.state_file(STATUS_FILE)
-    status = read_json_file(path) or {'state': 'idle'}
-    if status.get('state') in ('queued', 'running') and ctx.unit_active(ctx.unit()) is False:
-        status = read_json_file(path) or {'state': 'idle'}  # it may have finished between the two reads
-        if status.get('state') in ('queued', 'running'):
-            status = {**status, 'state': 'interrupted'}
-    if status.get('state') not in RUN_STATES:
-        status = {'state': 'idle'}
-    clean = {key: status[key] for key in STATUS_KEYS if key in status}
-    if clean['state'] == 'running':
-        clean['log_tail'] = log_tail(ctx.state_file(LOG_FILE), LOG_TAIL_RUNNING)
-    return clean
+    status = clean_status(read_json_file(path) or {})
+    if status['state'] in ('queued', 'running') and ctx.unit_active(ctx.unit()) is False:
+        status = clean_status(read_json_file(path) or {})  # it may have finished between the two reads
+        if status['state'] in ('queued', 'running'):
+            status['state'] = 'interrupted'
+    if status['state'] == 'running':
+        status['log_tail'] = log_tail(ctx.state_file(LOG_FILE), LOG_TAIL_RUNNING)
+    return status
 
 
 # ---- commands ---------------------------------------------------------------------------------------------------
@@ -1287,7 +1340,12 @@ def cmd_apply(ctx):
         if key not in fields:
             raise Refusal('unknown-field', f'沒有「{key[:64]}」這個設定項目。', key[:64])
     clear = _names(request, 'clear', fields)
-    confirm = set(_names(request, 'confirm', fields))
+    # confirm: the keys of the confirm_change fields this request changes. A replay ({} without set and clear) may
+    # instead send true, which answers every question of the run it replays (see again()).
+    confirm_all = request.get('confirm') is True
+    if confirm_all and (wanted or clear):
+        raise Refusal('input', 'confirm 為 true 只用於重新套用；變更設定時請列出要確認的設定項目。')
+    confirm = set() if confirm_all else set(_names(request, 'confirm', fields))
     for key in clear:
         if key in wanted:
             raise Refusal('input', f'{label(fields[key])}不能同時設定和清除。', key)
@@ -1295,7 +1353,7 @@ def cmd_apply(ctx):
     with settings_lock(ctx):
         files = ctx.env_files()  # read under the lock; save() still refuses a file changed since this read
         if not wanted and not clear:
-            return again(ctx, files)
+            return again(ctx, files, confirm_all, confirm)
         changes, secret_writes = [], []  # secret_writes: (field, value, placeholder)
         for key, value in wanted.items():
             field, storage = fields[key], fields[key]['storage']
@@ -1359,23 +1417,36 @@ def cmd_apply(ctx):
                 raise Refusal('first-only', f'{label(field)}只在第一次安裝時使用，安裝後不能在這裡變更。', key)
             if 'confirm_change' in field and key not in confirm:
                 raise Refusal('confirm-required', f'{label(field)}的變更需要再次確認：{field["confirm_change"]}', key)
-        # Side effects from here on: the secrets first (the step most likely to fail), then the env files.
-        for field, value, placeholder in secret_writes:
-            labels = ['--label', f'io.woowtech.app={manifest["app"]}']
-            if placeholder:
-                labels += ['--label', f'{PLACEHOLDER_LABEL}=true']
-            code, _, _ = ctx.call(['podman', 'secret', 'create', '--replace', *labels, field['storage']['name'], '-'],
-                                  input_text=value, timeout=60)
-            if code != 0:
-                message = f'無法清除{label(field)}的 podman secret' if placeholder else \
-                    f'無法把{label(field)}存進 podman secret'
-                raise Refusal('secret-failed', f'{message}；設定沒有套用。', field['key'])
-        for env in files.values():
-            env.save()
+        # Side effects from here on. Every check that can refuse runs first: the request is whole and valid, and each
+        # env file that changes passes the checks of its save(). Then the secrets (the step most likely to fail),
+        # then the env files. A refusal before the first write changed nothing; one after it says what was stored.
+        stored = []  # the keys whose new value is in place
+        try:
+            for env in files.values():
+                env.check()
+            for field, value, placeholder in secret_writes:
+                labels = ['--label', f'io.woowtech.app={manifest["app"]}']
+                if placeholder:
+                    labels += ['--label', f'{PLACEHOLDER_LABEL}=true']
+                code, _, _ = ctx.call(['podman', 'secret', 'create', '--replace', *labels, field['storage']['name'],
+                                       '-'], input_text=value, timeout=60)
+                if code != 0:
+                    raise Refusal('secret-failed', f'無法清除{label(field)}的 podman secret。' if placeholder else
+                                  f'無法把{label(field)}存進 podman secret。', field['key'])
+                stored.append(field['key'])
+            for rel, env in files.items():
+                if env.changed:
+                    env.save()
+                    stored += [key for key in changes if fields[key]['storage']['kind'] != 'podman_secret'
+                               and fields[key]['storage']['file'] == rel]
+        except (Refusal, OSError) as error:
+            refusal = error if isinstance(error, Refusal) else \
+                Refusal('failed', f'無法寫入設定檔（{error.strerror or type(error).__name__}）。')
+            if not stored:
+                raise Refusal(refusal.code, f'沒有做任何變更：{refusal}', refusal.field) from None
+            raise partial_apply(ctx, fields, changes, stored, refusal) from None
         changed = [fields[key] for key in changes]
-        plan = {'kind': 'settings', 'changes': changes,
-                'install': any(field['apply'] == 'install' for field in changed),
-                'restart': [unit for unit in manifest['units'] if any(unit in f['restart'] for f in changed)]}
+        plan = settings_plan(manifest, changed)
         if not plan['install'] and not plan['restart']:
             # Stored only (values for the first install, before it ran): nothing to restart or render.
             run_id = new_id()
@@ -1388,19 +1459,58 @@ def cmd_apply(ctx):
                 'restart': plan['restart']}
 
 
-def again(ctx, files):
-    """{}: run the last failed or interrupted run again with its plan (the values of a settings run are stored)."""
+def settings_plan(manifest, changed):
+    """The background run of the changed fields: the installer for install fields, then a try-restart of the units
+    the runtime fields name."""
+    return {'kind': 'settings', 'changes': [field['key'] for field in changed],
+            'install': any(field['apply'] == 'install' for field in changed),
+            'restart': [unit for unit in manifest['units'] if any(unit in field['restart'] for field in changed)]}
+
+
+def partial_apply(ctx, fields, changes, stored, refusal):
+    """The answer to a refusal that came after some values were stored (a secret replaced, one env file written): it
+    names what was stored and what was not. The stored part is recorded as a failed run, so that {} (重新套用) makes
+    those values take effect."""
+    def names(keys):
+        return '、'.join(label(fields[key]) for key in keys)
+    rest = [key for key in changes if key not in stored]
+    plan = settings_plan(ctx.manifest(), [fields[key] for key in stored])
+    message = f'已保存{names(stored)}；{names(rest)}沒有保存：{refusal}'
+    if plan['install'] or plan['restart']:
+        message += '已保存的值要按「重新套用」才會生效。'
+        with contextlib.suppress(OSError, Refusal):
+            ctx.state_dir()
+            write_json_file(ctx.state_file(STATUS_FILE), {'id': new_id(), 'requested_at': now(), **plan,
+                                                          'state': 'failed', 'finished_at': now(), 'code': 'partial',
+                                                          'error': message})
+    return Refusal('partial', message, refusal.field)
+
+
+def again(ctx, files, confirm_all=False, confirm=frozenset()):
+    """{}: run the last failed or interrupted run again with its plan (the values of a settings run are stored).
+    The questions of the run are asked again, whatever was confirmed the first time: a replayed change of a
+    confirm_change field needs {"confirm": true} or its key in confirm, a replayed action with confirm needs
+    {"confirm": true}."""
     last = apply_state(ctx)
     if last.get('state') not in ('failed', 'interrupted') or last.get('kind') not in ('settings', 'action'):
         raise Refusal('no-change', '沒有需要重新套用的變更。')
     plan = {key: last[key] for key in PLAN_KEYS if key in last}
+    manifest = ctx.manifest()
     if plan['kind'] == 'action':
-        manifest = ctx.manifest()
         action = next((a for a in manifest['actions'] if a['id'] == plan.get('action')), None)
         if action is None:
             raise Refusal('unknown-action', '上次的維護動作已不在這個套件版本裡。')
         if not action_available(action, files, manifest):
             raise Refusal('unavailable', f'「{action["label"]}」目前無法使用。{action["available_when"]["note"]}')
+        if 'confirm' in action and not confirm_all:
+            raise Refusal('confirm-required', f'再執行一次「{action["label"]}」需要再次確認：{action["confirm"]}')
+    else:
+        fields = {field['key']: field for field in manifest['fields']}
+        for key in plan.get('changes', []):
+            field = fields.get(key)
+            if field is not None and 'confirm_change' in field and not confirm_all and key not in confirm:
+                raise Refusal('confirm-required', f'重新套用{label(field)}的變更需要再次確認：{field["confirm_change"]}',
+                              key)
     run_id = start_run(ctx, plan, again=True)
     answer = {'ok': True, 'started': True, 'id': run_id, 'again': True, 'changes': list(plan.get('changes', []))}
     if plan['kind'] == 'action':
