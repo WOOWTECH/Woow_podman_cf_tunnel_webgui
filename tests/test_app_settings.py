@@ -4,7 +4,7 @@
 The Cockpit page (Tools > Applications > <app> > Settings) runs scripts/settings.py, a stub that only runs the shared
 engine vendored at scripts/lib/woow_app_settings.py, against config/settings.json. This test:
 
-  pins     the engine to the released 2.0.3 SHA-256 and the stub to the canonical one (Woow_cockpit app-settings/)
+  pins     the engine to the pinned 2.0.4 candidate SHA-256 and the stub to the canonical one (Woow_cockpit app-settings/)
   checks   config/settings.json with the engine's own validation
   runs     the real commands in a throwaway HOME with fake systemctl, systemd-run and podman on PATH:
              get     a fresh HOME holding only the example env file(s): ok, schema 2, every field, no problem
@@ -34,10 +34,10 @@ REPO = Path(__file__).resolve().parent.parent
 ENGINE = REPO / 'scripts/lib/woow_app_settings.py'
 STUB = REPO / 'scripts/settings.py'
 MANIFEST = REPO / 'config/settings.json'
-# Woow_cockpit app-settings/VERSIONS: "2.0.3  <sha256>". Upgrading the engine = copy both files again and update
+# Woow_cockpit app-settings/VERSIONS: "2.0.4  <sha256>". Upgrading the engine = copy both files again and update
 # these two lines together.
-ENGINE_VERSION = '2.0.3'
-ENGINE_SHA256 = '73664353794aa6557ec30abebe8d8fbcf9ce0d433766764e5d528d73a512aebe'
+ENGINE_VERSION = '2.0.4'
+ENGINE_SHA256 = '496c0dfbe182d2e13b663d3f78d11ef37b161eb131ac05338e9551f75a1d16b5'
 STUB_SHA256 = '5c7bd0a37490c10aa7caccb4b031130f44470ad69c2fc964aa977aef7e020ee7'
 
 # ---- this package -------------------------------------------------------------------------------------------------
@@ -72,6 +72,14 @@ if tool == 'systemctl':
     if 'is-active' in argv:
         sys.exit(0 if unit in state['active'] else 3)
     if 'show' in argv:
+        if '--property=LoadState' in argv and '--property=ActiveState' in argv:
+            if state.get('show_exit'):
+                sys.exit(state['show_exit'])
+            unit = argv[argv.index('show') + 1]
+            active = unit in state['active']
+            print('LoadState=' + ('loaded' if active else 'not-found'))
+            print('ActiveState=' + ('active' if active else 'inactive'))
+            sys.exit(0)
         if '--property=LoadState' in argv:
             print('loaded' if unit in state['loaded'] else 'not-found')
         elif '--property=ActiveState' in argv:

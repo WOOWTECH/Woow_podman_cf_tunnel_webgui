@@ -45,7 +45,7 @@ import time
 import unicodedata
 from urllib.parse import urlsplit
 
-ENGINE_VERSION = '2.0.3'
+ENGINE_VERSION = '2.0.4'
 PROTOCOL = 2
 MAX_INPUT = 64 * 1024
 MAX_MANIFEST = 256 * 1024
@@ -1031,9 +1031,23 @@ class Context:
         return result.returncode, result.stdout, result.stderr
 
     def unit_active(self, unit):
-        """True/False, or None when systemctl --user does not answer."""
-        code, _, _ = self.call(['systemctl', '--user', 'is-active', '--quiet', unit], timeout=20)
-        return None if code in (124, 127) else code == 0
+        """True for busy, False for confirmed idle or absent, None when state is unknown."""
+        code, out, _ = self.call(['systemctl', '--user', 'show', unit,
+                                  '--property=LoadState', '--property=ActiveState'], timeout=20)
+        if code != 0 or len(out) > 1024:
+            return None
+        fields = {}
+        for line in out.splitlines():
+            key, sep, value = line.partition('=')
+            if not sep or key not in ('LoadState', 'ActiveState') or key in fields:
+                return None
+            fields[key] = value
+        load, active = fields.get('LoadState'), fields.get('ActiveState')
+        if (load, active) == ('not-found', 'inactive') or (load == 'loaded' and active in ('inactive', 'failed')):
+            return False
+        if load == 'loaded' and active in ('active', 'reloading', 'activating', 'deactivating', 'refreshing'):
+            return True
+        return None
 
     def unit_property(self, unit, name):
         code, out, _ = self.call(['systemctl', '--user', 'show', f'--property={name}', '--value', unit], timeout=30)
