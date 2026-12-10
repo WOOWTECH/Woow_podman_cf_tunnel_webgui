@@ -4,7 +4,7 @@
 The Cockpit page (Tools > Applications > <app> > Settings) runs scripts/settings.py, a stub that only runs the shared
 engine vendored at scripts/lib/woow_app_settings.py, against config/settings.json. This test:
 
-  pins     the engine to the released 2.0.2 SHA-256 and the stub to the canonical one (Woow_cockpit app-settings/)
+  pins     the engine to the released 2.0.3 SHA-256 and the stub to the canonical one (Woow_cockpit app-settings/)
   checks   config/settings.json with the engine's own validation
   runs     the real commands in a throwaway HOME with fake systemctl, systemd-run and podman on PATH:
              get     a fresh HOME holding only the example env file(s): ok, schema 2, every field, no problem
@@ -34,10 +34,10 @@ REPO = Path(__file__).resolve().parent.parent
 ENGINE = REPO / 'scripts/lib/woow_app_settings.py'
 STUB = REPO / 'scripts/settings.py'
 MANIFEST = REPO / 'config/settings.json'
-# Woow_cockpit app-settings/VERSIONS: "2.0.2  <sha256>". Upgrading the engine = copy both files again and update
+# Woow_cockpit app-settings/VERSIONS: "2.0.3  <sha256>". Upgrading the engine = copy both files again and update
 # these two lines together.
-ENGINE_VERSION = '2.0.2'
-ENGINE_SHA256 = '49c82a84629b1a7680e39255a2cf834c35451d9f8f536c2e1964fefe59ce376d'
+ENGINE_VERSION = '2.0.3'
+ENGINE_SHA256 = '73664353794aa6557ec30abebe8d8fbcf9ce0d433766764e5d528d73a512aebe'
 STUB_SHA256 = '5c7bd0a37490c10aa7caccb4b031130f44470ad69c2fc964aa977aef7e020ee7'
 
 # ---- this package -------------------------------------------------------------------------------------------------

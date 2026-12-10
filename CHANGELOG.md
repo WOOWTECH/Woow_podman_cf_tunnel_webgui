@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Settings engine 2.0.3 candidate (Woow_cockpit commit `07c1731e0087e78274d846d540e377fc8159e379`): bound replay checks the observed run ID under the settings lock; new run IDs include random entropy. Legacy unbound replay remains available to old clients.
+
 ## 1.3.0 — Cockpit settings page and a host log level
 
 **Added**

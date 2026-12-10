@@ -45,7 +45,7 @@ import time
 import unicodedata
 from urllib.parse import urlsplit
 
-ENGINE_VERSION = '2.0.2'
+ENGINE_VERSION = '2.0.3'
 PROTOCOL = 2
 MAX_INPUT = 64 * 1024
 MAX_MANIFEST = 256 * 1024
@@ -1299,7 +1299,7 @@ def settings_lock(ctx):
 
 
 def new_id():
-    return time.strftime('%Y%m%d-%H%M%S') + f'-{os.getpid()}'
+    return time.strftime('%Y%m%d-%H%M%S') + f'-{os.getpid()}-{secrets.token_hex(16)}'
 
 
 def start_run(ctx, plan, again=False):
@@ -1330,7 +1330,13 @@ def start_run(ctx, plan, again=False):
 
 
 def cmd_apply(ctx):
-    request = read_request(ctx, ('set', 'clear', 'confirm'))
+    request = read_request(ctx, ('set', 'clear', 'confirm', 'id'))
+    expected_id = request.get('id')
+    if 'id' in request:
+        if not isinstance(expected_id, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,63}', expected_id):
+            raise Refusal('input', '作業 id 格式不正確。')
+        if 'set' in request or 'clear' in request:
+            raise Refusal('input', '作業 id 只用於重新套用。')
     manifest = ctx.manifest()
     fields = {field['key']: field for field in manifest['fields']}
     wanted = request.get('set', {})
@@ -1353,7 +1359,7 @@ def cmd_apply(ctx):
     with settings_lock(ctx):
         files = ctx.env_files()  # read under the lock; save() still refuses a file changed since this read
         if not wanted and not clear:
-            return again(ctx, files, confirm_all, confirm)
+            return again(ctx, files, confirm_all, confirm, expected_id=expected_id)
         changes, secret_writes = [], []  # secret_writes: (field, value, placeholder)
         for key, value in wanted.items():
             field, storage = fields[key], fields[key]['storage']
@@ -1486,12 +1492,14 @@ def partial_apply(ctx, fields, changes, stored, refusal):
     return Refusal('partial', message, refusal.field)
 
 
-def again(ctx, files, confirm_all=False, confirm=frozenset()):
+def again(ctx, files, confirm_all=False, confirm=frozenset(), expected_id=None):
     """{}: run the last failed or interrupted run again with its plan (the values of a settings run are stored).
     The questions of the run are asked again, whatever was confirmed the first time: a replayed change of a
     confirm_change field needs {"confirm": true} or its key in confirm, a replayed action with confirm needs
     {"confirm": true}."""
     last = apply_state(ctx)
+    if expected_id is not None and (last.get('id') != expected_id or last.get('state') not in ('failed', 'interrupted')):
+        raise Refusal('stale-run', '上次作業已不是指定的失敗或中斷作業；請重新讀取狀態。')
     if last.get('state') not in ('failed', 'interrupted') or last.get('kind') not in ('settings', 'action'):
         raise Refusal('no-change', '沒有需要重新套用的變更。')
     plan = {key: last[key] for key in PLAN_KEYS if key in last}
