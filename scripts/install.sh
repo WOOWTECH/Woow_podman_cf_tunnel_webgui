@@ -24,7 +24,7 @@
 # session. scripts/upgrade.sh applies such changes, detached, with automatic rollback.
 #
 # Every run except --dry-run records this checkout in ~/.config/woow-cf-tunnel/package-dir
-# for the Cockpit settings page (scripts/settings.py; scripts/settings-apply.sh applies it).
+# for the Cockpit settings page (scripts/settings.py).
 # shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)

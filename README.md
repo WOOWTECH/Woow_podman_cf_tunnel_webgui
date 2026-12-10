@@ -109,7 +109,7 @@ The image is **built locally** from this checkout and tagged
 | `CF_DATA_VOLUME` | `cf_data` | the volume to adopt or create (existing deployments keep theirs) |
 | `UVICORN_PORT` | `18000` | GUI/API port; the unit always binds it to 127.0.0.1 |
 | `CF_METRICS_ADDR` | `127.0.0.1:20241` | cloudflared `--metrics`; must stay on loopback |
-| `CF_LOGLEVEL` | `info` | cloudflared `--loglevel` (`debug`, `info`, `warn`, `error`, `fatal`) while the GUI's own log level stays at `info`; see [Settings page](#settings-page-cockpit) |
+| `CF_LOGLEVEL` | `info` | cloudflared `--loglevel` (`debug`, `info`, `warn`, `error`, `fatal`) legacy fallback when the GUI log level is `info`; see [Settings page](#settings-page-cockpit) |
 | `AUTH_LISTEN` | `127.0.0.1:8888` | optional Basic-auth proxy listen address |
 | `AUTH_HTPASSWD` | `%h/.config/woow-cf-tunnel/htpasswd` | its password file |
 
@@ -127,21 +127,16 @@ starts the shared settings engine `scripts/lib/woow_app_settings.py` (protocol v
 byte-identical from WOOWTECH/Woow_cockpit `app-settings/`; do not edit it here), and
 `config/settings.json` declares the fields.
 
-| Field | Env key | Applied by |
-|---|---|---|
-| 記錄等級 (log level) | `CF_LOGLEVEL` | `scripts/settings-apply.sh` |
+This package exposes no editable Cockpit settings. Manage the tunnel token, routes, run
+parameters and log level in the app's Config page. For compatibility, an existing
+`CF_LOGLEVEL` remains in the env file and is rendered unchanged: a `--loglevel` run
+parameter wins, then a GUI value other than `info`, then the legacy `CF_LOGLEVEL`.
+Consequently, selecting `info` in the GUI still uses a non-`info` legacy fallback; an
+owner who wants `info` must deliberately update that env value and apply it through the
+normal package upgrade. No existing value is migrated or removed automatically.
 
-The tunnel token, routes and run parameters stay in this app's own GUI. Which log level
-cloudflared gets, highest first: a `--loglevel=...` run parameter, the GUI's Config page level
-when it is not `info`, then `CF_LOGLEVEL`. An env file from before this setting renders `info`,
-what cloudflared always ran with.
-
-After the page saves the env file, `scripts/settings-apply.sh` applies it in the background:
-a running tunnel goes through `scripts/upgrade.sh` (restart for ~20-40s from the detached
-watchdog, gate, 600s soak, automatic rollback; about 15 minutes in all, and the page waits for
-the result), a stopped tunnel gets the new unit with `scripts/install.sh --no-start` and stays
-stopped, and before the first install nothing runs. Like any `upgrade.sh`, this also deploys a
-commit you pulled but have not applied yet.
+A queued or retried settings job from the previous draft cannot apply after this update:
+it fails because this version declares no settings installer. The saved env value remains.
 
 ### Open the GUI
 
@@ -341,7 +336,7 @@ quadlet/optional/ woow-cf-tunnel-auth.container (Basic-auth proxy)
 config/           woow-cf-tunnel.env.example, auth/auth-nginx.conf, settings.json (settings page)
 scripts/          install, upgrade, uninstall, backup, restore, migrate-legacy,
                   auth-passwd, healthcheck.py, render-args.sh, settings.py,
-                  settings-apply.sh, lib/ (quadlet-lib, cf-gate, woow_app_settings.py)
+                  lib/ (quadlet-lib, cf-gate, woow_app_settings.py)
 backend/          FastAPI app: routers/{config,tunnel,logs,health,setup},
                   services/{process_manager,cloudflared_cli,token_store,config_builder,
                   config_manager,instances,validator}

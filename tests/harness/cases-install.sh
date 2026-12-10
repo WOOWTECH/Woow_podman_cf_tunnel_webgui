@@ -266,53 +266,6 @@ case_install_renders_the_log_level() {
   return "$A_FAILS"
 }
 
-# scripts/settings-apply.sh is what the settings page runs after it saved the env file.
-case_settings_apply_before_the_first_install_does_nothing() {
-  sandbox settings-apply-fresh
-  env_file
-  set_env CF_LOGLEVEL debug
-  t "$R/scripts/settings-apply.sh"
-  tnot test -e "$(QDIR)/woow-cf-tunnel.container"
-  t test "$(calls 'podman build')" = 0
-  return "$A_FAILS"
-}
-
-# A stopped tunnel stays stopped: the new unit is installed and read at the next start.
-case_settings_apply_to_a_stopped_tunnel_keeps_it_stopped() {
-  sandbox settings-apply-stopped
-  env_file
-  t "$R/scripts/install.sh"
-  systemctl --user stop woow-cf-tunnel.service
-  set_env CF_LOGLEVEL warn
-  : >"$MOCK_STATE/calls.log"
-  t "$R/scripts/settings-apply.sh"
-  t has_line 'Environment=CF_LOGLEVEL=warn' "$(QDIR)/woow-cf-tunnel.container"
-  t test "$(cat "$MOCK_STATE/units/woow-cf-tunnel.service/active")" = 0
-  t test "$(calls 'systemctl --user (start|restart)')" = 0
-  t test "$(calls 'systemd-run')" = 0
-  return "$A_FAILS"
-}
-
-# A running tunnel is restarted only by upgrade.sh's own detached watchdog (gate, soak,
-# rollback); settings-apply.sh follows it, so the settings page sees the real outcome.
-case_settings_apply_restarts_a_running_tunnel_through_upgrade() {
-  sandbox settings-apply-running
-  export MOCK_SCENARIO=happy GATE_TIMEOUT=8 POLL=1 SOAK_SECONDS=4 SOAK_POLL=1 RESTORE_TIMEOUT=6 \
-    CURL_PUBLIC_TIMEOUT=1 EXPECT_CONNS=4 MOCK_WARMUP=2
-  env_file
-  t "$R/scripts/install.sh"
-  echo 10 >"$MOCK_STATE/new_ready_calls" # the running tunnel is warmed up
-  set_env CF_LOGLEVEL debug
-  : >"$MOCK_STATE/calls.log"
-  local out
-  out=$("$R/scripts/settings-apply.sh" 2>&1) || { echo "  settings-apply.sh failed:"; tail -n 20 <<<"$out"; A_FAILS=$((A_FAILS + 1)); }
-  t grep -q 'SUCCESS' <<<"$out"
-  t has_line 'Environment=CF_LOGLEVEL=debug' "$(QDIR)/woow-cf-tunnel.container"
-  t test "$(calls 'systemd-run --user .*--unit=woow-cf-tunnel-upgrade-')" = 1
-  t test "$(cat "$MOCK_STATE/units/woow-cf-tunnel.service/active")" = 1
-  return "$A_FAILS"
-}
-
 # shellcheck disable=SC2034 # read by run-all.sh
 INSTALL_CASES=(
   case_install_first_run_creates_env_and_stops
@@ -332,7 +285,4 @@ INSTALL_CASES=(
   case_uninstall_runs_over_a_loopback_tailnet_session
   case_install_records_the_package_dir
   case_install_renders_the_log_level
-  case_settings_apply_before_the_first_install_does_nothing
-  case_settings_apply_to_a_stopped_tunnel_keeps_it_stopped
-  case_settings_apply_restarts_a_running_tunnel_through_upgrade
 )

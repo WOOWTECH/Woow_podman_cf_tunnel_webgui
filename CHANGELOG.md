@@ -6,44 +6,15 @@
 
 - Settings engine 2.0.3 candidate (Woow_cockpit commit `07c1731e0087e78274d846d540e377fc8159e379`): bound replay checks the observed run ID under the settings lock; new run IDs include random entropy. Legacy unbound replay remains available to old clients.
 
-## 1.3.0 — Cockpit settings page and a host log level
+## 1.3.0 — Cockpit settings protocol
 
-**Added**
-- **Settings page contract (protocol v2).** The WOOWTECH Cockpit page Tools → Applications →
-  Cloudflare Tunnel → Settings can now show this package's settings, version, guide and this
-  changelog: `scripts/settings.py` starts the shared settings engine
-  `scripts/lib/woow_app_settings.py` (2.0.1, vendored byte-identical from WOOWTECH/Woow_cockpit
-  `app-settings/`), and `config/settings.json` declares the fields. `scripts/install.sh` records
-  the checkout in `~/.config/woow-cf-tunnel/package-dir` (0600) on every run except
-  `--dry-run`; `upgrade.sh` and `migrate-legacy.sh` stage through it, so they record it too.
-  The page needs the Cockpit side (Woow_cockpit app-settings engine and the generic settings
-  page) to appear.
-- Settings engine 2.0.2 (byte-identical to Woow_cockpit `app-settings/`, SHA-256 pinned by the tests): numbers beyond 2^53 are refused instead of failing the settings page; a podman failure shows a secret as unknown (`secret-unknown`) instead of not set, and clearing it is refused; apply checks the whole request and every env file it rewrites before the first secret is written, and a later failure says exactly what was stored (`partial`), which 重新套用 then applies; 重新套用 asks the run's confirmations again (`{"confirm": true}`). The tests' fake podman answers a missing secret with podman's own "no such secret" message.
-- **記錄等級 (log level), `CF_LOGLEVEL`.** cloudflared's `--loglevel` (`debug`, `info`, `warn`,
-  `error`, `fatal`) as a host setting, rendered into the unit as `Environment=CF_LOGLEVEL=` and
-  validated by `render-args.sh`. It is used while the GUI's own Config-page level stays at
-  `info`; a GUI level other than `info`, or a `--loglevel=` run parameter, still wins, and the
-  Config page says so. The default `info` keeps the cloudflared argv exactly as before, and an
-  env file from an earlier release (no `CF_LOGLEVEL`) renders `info`.
-- `scripts/settings-apply.sh`, what the settings page runs after it saved the env file: a
-  running tunnel goes through `scripts/upgrade.sh` (detached watchdog, gate, soak, automatic
-  rollback; the script follows it to the result), a stopped tunnel gets the new unit with
-  `scripts/install.sh --no-start` and stays stopped, and before the first install nothing runs.
-  Changing the level restarts the tunnel, so the page asks for confirmation first.
-
-**Changed**
-- `.gitignore` no longer ignores `config/settings.json`. The entry dated from when the app kept
-  its settings in `/app/config`; the app keeps them in `/data/settings.json`, and the path is now
-  the tracked settings-page manifest.
-
-**Tests**
-- `tests/test_app_settings.py`: the engine is the released 2.0.1 (sha256), the stub is
-  unchanged, the manifest passes the engine's own validation, and `get` / `apply` / the
-  background run work in a throwaway HOME with fake systemctl, systemd-run and podman, plus the
-  dispatch of `settings-apply.sh`. `tests/test_log_level.py`: the level precedence in both argv
-  builders. The harness runs `settings-apply.sh` against the real `install.sh` and `upgrade.sh`
-  (stopped, running, not installed), and `tests/dryrun.local.sh` pins the rendered
-  `CF_LOGLEVEL` and refuses a level cloudflared rejects.
+- Add the shared settings protocol, package discovery and documentation. This package has no
+  editable Cockpit fields: manage tunnel settings, including log level, in the app's Config page.
+- Preserve legacy `CF_LOGLEVEL` env values and their existing precedence; no data migration or
+  automatic reset occurs. A queued or retried job from the earlier draft fails without running
+  its former installer; the saved env value remains.
+- Settings tests exercise the empty manifest, rejection of the removed field, preserved env and
+  failed old queued request using isolated fake manager commands.
 
 ## 1.2.1 — PaaS routes without Access seats
 

@@ -1,6 +1,6 @@
 """
 測試: cloudflared 記錄等級(--loglevel)的來源與優先順序
-- CF_LOGLEVEL: Quadlet unit 由 env 檔渲染(Cockpit「應用軟體 → 設定」的「記錄等級」寫這個值)
+- CF_LOGLEVEL: 相容既有 env 檔中由 Quadlet unit 渲染的值
 - 網頁介面 Config 頁的 log_level 不是 info 時,以網頁介面為準;維持 info 時用主機的 CF_LOGLEVEL
 - Run Parameters 裡的 --loglevel=… 排在後面,cloudflared 以最後一個為準,所以永遠最優先
 - 沒有設定(舊版 env 檔)或值不合法時 = info,也就是 argv 不帶 --loglevel(與加入這個設定前相同)

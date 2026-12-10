@@ -5,36 +5,23 @@
   "env_file": ".config/woow-cf-tunnel/woow-cf-tunnel.env",
   "quadlet_app": "woow-cf-tunnel",
   "version": [
-    {"file": "VERSION"},
-    {"changelog": "CHANGELOG.md"},
-    {"git": "describe"}
+    {
+      "file": "VERSION"
+    },
+    {
+      "changelog": "CHANGELOG.md"
+    },
+    {
+      "git": "describe"
+    }
   ],
   "docs": {
     "guide": "README_zh-TW.md",
     "changelog": "CHANGELOG.md",
     "homepage": "https://github.com/WOOWTECH/Woow_podman_cf_tunnel_webgui"
   },
-  "units": ["woow-cf-tunnel.service"],
-  "install": {"argv": ["scripts/settings-apply.sh"]},
-  "apply_timeout": 3600,
-  "fields": [
-    {
-      "key": "log_level",
-      "label": "記錄等級",
-      "description": "cloudflared 連接器的記錄詳細程度（--loglevel）：平常用 info（預設），排查連線問題時可暫時改成 debug。通道網頁介面 Config 頁的「cloudflared Log Level」選了 info 以外的等級，或 Run Parameters 有 --loglevel=…，以網頁介面為準；網頁介面維持 info 時才使用這裡的值。儲存後由 scripts/upgrade.sh 重新啟動通道（約 20–40 秒斷線），背景監看程式確認連線恢復並觀察 10 分鐘，失敗時自動換回原本的服務設定，整個套用約 15 分鐘；通道停止中時只更新服務設定，下次啟動時生效。",
-      "type": "select",
-      "options": [
-        {"value": "debug", "label": "debug（除錯，最詳細）"},
-        {"value": "info", "label": "info（一般資訊）"},
-        {"value": "warn", "label": "warn（警告）"},
-        {"value": "error", "label": "error（僅錯誤）"},
-        {"value": "fatal", "label": "fatal（僅嚴重錯誤）"}
-      ],
-      "default": "info",
-      "required": true,
-      "apply": "install",
-      "env": "CF_LOGLEVEL",
-      "confirm_change": "儲存後會重新啟動 Cloudflare 通道，約 20–40 秒斷線：經由這條通道連進來的網站、SSH 或 Cockpit 都會暫時中斷，可能需要重新連線（請先確認還有區網、tailnet 等其他連線方式）。背景監看程式會確認連線恢復並觀察 10 分鐘，失敗時自動換回原本的服務設定。"
-    }
-  ]
+  "units": [
+    "woow-cf-tunnel.service"
+  ],
+  "fields": []
 }

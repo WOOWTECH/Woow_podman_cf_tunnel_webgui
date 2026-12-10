@@ -101,7 +101,7 @@ unit 以 `Pull=never` 釘死該標籤（決策 D3）。之後改由 CI 發佈到
 | `CF_DATA_VOLUME` | `cf_data` | 要沿用或建立的 volume（既有部署沿用原本那個） |
 | `UVICORN_PORT` | `18000` | 介面/API 連接埠；unit 一律綁在 127.0.0.1 |
 | `CF_METRICS_ADDR` | `127.0.0.1:20241` | cloudflared `--metrics`，必須留在 loopback |
-| `CF_LOGLEVEL` | `info` | cloudflared `--loglevel`（`debug`、`info`、`warn`、`error`、`fatal`），網頁介面自己的記錄等級維持 `info` 時使用；見[設定頁](#設定頁cockpit) |
+| `CF_LOGLEVEL` | `info` | cloudflared `--loglevel`（`debug`、`info`、`warn`、`error`、`fatal`），網頁介面記錄等級為 `info` 時使用的舊版相容後備值；見[設定頁](#設定頁cockpit) |
 | `AUTH_LISTEN` | `127.0.0.1:8888` | 選配 Basic-auth 代理的監聽位址 |
 | `AUTH_HTPASSWD` | `%h/.config/woow-cf-tunnel/htpasswd` | 其密碼檔 |
 
@@ -117,20 +117,14 @@ WOOWTECH Cockpit 的「**工具 → 應用軟體 → Cloudflare Tunnel → 設�
 `scripts/lib/woow_app_settings.py`（協定 v2，從 WOOWTECH/Woow_cockpit 的 `app-settings/`
 逐位元組複製，請勿在這裡修改），欄位寫在 `config/settings.json`。
 
-| 欄位 | env 鍵 | 套用方式 |
-|---|---|---|
-| 記錄等級 | `CF_LOGLEVEL` | `scripts/settings-apply.sh` |
+此套件沒有可由 Cockpit 修改的欄位；Tunnel token、路由、執行參數與記錄等級在應用自己的
+Config 頁管理。為相容既有安裝，原有 `CF_LOGLEVEL` 繼續保留並原樣渲染：優先順序為
+Run Parameters 的 `--loglevel`、非 `info` 的網頁設定、舊版 `CF_LOGLEVEL`。因此既有後備值
+不是 `info` 時，網頁選 `info` 仍會使用該後備值；如要改成 `info`，需由擁有者自行更新 env
+並依正常套件升級流程套用。本版本不自動移轉或刪除既有值。
 
-Tunnel token、路由與執行參數仍在這個應用自己的網頁介面設定。cloudflared 實際使用的記錄等級，
-優先順序由高到低：執行參數（Run Parameters）裡的 `--loglevel=…`、網頁介面 Config 頁選的等級
-（不是 `info` 時）、`CF_LOGLEVEL`。加入這個設定以前的 env 檔沒有這個鍵，會以 `info` 產生
-unit，也就是 cloudflared 一直以來的等級。
-
-設定頁存好 env 檔之後，由 `scripts/settings-apply.sh` 在背景套用：隧道執行中時走
-`scripts/upgrade.sh`（背景監看程式重啟約 20–40 秒斷線、閘門檢查、觀察 600 秒、失敗自動回滾；
-整個約 15 分鐘，設定頁會等到結果）；隧道停止中時用 `scripts/install.sh --no-start` 只換上新的
-unit，隧道維持停止；還沒安裝過時什麼都不做。跟任何一次 `upgrade.sh` 一樣，如果你已經
-`git pull` 了新版本但還沒套用，這次也會一起部署。
+舊版草稿尚未完成的設定套用或重新套用在本版不再有對應的安裝程式設定，會失敗，不會執行
+舊的套用腳本；已保存的 env 值保留。
 
 ### 開啟介面
 
@@ -276,7 +270,7 @@ quadlet/optional/ woow-cf-tunnel-auth.container（Basic-auth 代理）
 config/           woow-cf-tunnel.env.example、auth/auth-nginx.conf、settings.json（設定頁）
 scripts/          install、upgrade、uninstall、backup、restore、migrate-legacy、
                   auth-passwd、healthcheck.py、render-args.sh、settings.py、
-                  settings-apply.sh、lib/（quadlet-lib、cf-gate、woow_app_settings.py）
+                  lib/（quadlet-lib、cf-gate、woow_app_settings.py）
 backend/          FastAPI：routers/{config,tunnel,logs,health,setup}、
                   services/{process_manager,cloudflared_cli,token_store,config_builder,
                   config_manager,instances,validator}

@@ -45,13 +45,11 @@ APP = 'woow-cf-tunnel'
 # home-relative env file -> the repo file a fresh install starts from
 ENV_FILES = {'.config/woow-cf-tunnel/woow-cf-tunnel.env': 'config/woow-cf-tunnel.env.example'}
 ENV = '.config/woow-cf-tunnel/woow-cf-tunnel.env'
-# one apply per entry: (field values to set, {home-relative env file: {KEY: expected text}}, confirm keys)
-# 記錄等級 restarts the tunnel (scripts/upgrade.sh), so it carries confirm_change.
-INSTALL_CASE = ({'log_level': 'debug'}, {ENV: {'CF_LOGLEVEL': 'debug'}}, ['log_level'])
-RUNTIME_CASE = None      # the container never reads the env file: every setting is rendered into the unit
-SECRET_CASE = None       # the tunnel token is app state on the data volume, set in the app's own GUI
-# The package-relative installer argv the background run executes for INSTALL_CASE (after the engine's own handling).
-INSTALL_ARGV = ['scripts/settings-apply.sh']
+# This package exposes no mutable Cockpit fields; tunnel settings stay in the app.
+INSTALL_CASE = None
+RUNTIME_CASE = None
+SECRET_CASE = None
+INSTALL_ARGV = None
 # Units the fake systemctl reports as loaded and running (try-restart only touches those).
 RUNNING_UNITS = []
 # -------------------------------------------------------------------------------------------------------------------
@@ -414,110 +412,60 @@ class Commands(unittest.TestCase):
 
 
 
-# ---- woow-cf-tunnel specifics ---------------------------------------------------------------------------------------
-SETTINGS_APPLY = REPO / 'scripts/settings-apply.sh'
-FAKE_SYSTEMCTL = """#!/bin/bash
-# Fake systemctl for tests/test_app_settings.py: every unit is in $UNIT_STATE.
-printf '%s\\n' "$*" >>"$SYSTEMCTL_LOG"
-echo "$UNIT_STATE"
-[[ $UNIT_STATE == active ]]
-"""
-
-
-class LogLevelField(unittest.TestCase):
-    """記錄等級: CF_LOGLEVEL, rendered into the unit, applied by scripts/settings-apply.sh."""
-
-    def test_a_change_needs_the_confirmation(self):
-        # The tunnel may carry the owner's own SSH or Cockpit session: the page has to ask first.
-        box = Sandbox(self)
-        before = box.env_text(ENV)
-        code, answer, out = box.settings('apply', stdin=apply_request({'log_level': 'debug'}))
-        self.assertEqual((code, answer['code'], answer.get('field')), (1, 'confirm-required', 'log_level'), out)
-        self.assertEqual(box.env_text(ENV), before)
-        self.assertEqual(box.calls('systemd-run'), [])
-
-    def test_an_env_file_from_before_the_setting_reads_info(self):
+class AppSettingsCompatibility(unittest.TestCase):
+    def test_manifest_has_no_cockpit_fields_and_rejects_old_log_level(self):
         box = Sandbox(self)
         path = box.home / ENV
-        kept = [line for line in path.read_text(encoding='utf-8').splitlines(True)
-                if not line.startswith('CF_LOGLEVEL=')]
-        path.write_text(''.join(kept), encoding='utf-8')
+        original = path.read_text(encoding='utf-8').replace('CF_LOGLEVEL=info', 'CF_LOGLEVEL=debug')
+        path.write_text(original, encoding='utf-8')
         code, answer, out = box.settings('get')
         self.assertEqual(code, 0, out)
-        self.assertEqual(answer['values']['log_level'], 'info')
-        self.assertNotIn('problems', answer)
+        self.assertEqual(answer['fields'], [])
+        self.assertEqual(answer['values'], {})
+        code, answer, out = box.settings('apply', stdin=apply_request({'log_level': 'warn'}))
+        self.assertEqual((code, answer['code']), (1, 'unknown-field'), out)
+        self.assertEqual(path.read_text(encoding='utf-8'), original)
+        self.assertEqual(box.calls('systemd-run'), [])
 
-    def test_only_cloudflared_levels_are_accepted(self):
+    def test_old_queued_install_fails_without_running_or_changing_values(self):
         box = Sandbox(self)
-        code, answer, out = box.settings('apply', stdin=apply_request({'log_level': 'trace'}, ['log_level']))
-        self.assertEqual((code, answer['code']), (1, 'not-an-option'), out)
-        field = json.loads(MANIFEST.read_text(encoding='utf-8'))['fields'][0]
-        self.assertEqual([option['value'] for option in field['options']], ['debug', 'info', 'warn', 'error', 'fatal'])
-        # the same list scripts/render-args.sh lets into the unit (and backend LogLevel accepts)
-        self.assertIn("'debug|info|warn|error|fatal'", (REPO / 'scripts/render-args.sh').read_text(encoding='utf-8'))
+        path = box.home / ENV
+        path.write_text(path.read_text(encoding='utf-8').replace('CF_LOGLEVEL=info', 'CF_LOGLEVEL=debug'), encoding='utf-8')
+        original = path.read_text(encoding='utf-8')
+        state = box.home / '.local/state' / APP
+        state.mkdir(parents=True, exist_ok=True)
+        request = {'id': 'legacy-1', 'kind': 'settings', 'changes': ['log_level'], 'install': True, 'restart': []}
+        (state/'settings-request.json').write_text(json.dumps(request), encoding='utf-8')
+        (state/'settings-apply.json').write_text(json.dumps({**request, 'state': 'queued'}), encoding='utf-8')
+        code, result = box.run_background()
+        self.assertNotEqual(code, 0)
+        self.assertEqual((result['state'], result['code']), ('failed', 'failed'))
+        self.assertEqual(path.read_text(encoding='utf-8'), original)
+        self.assertEqual(box.calls('systemd-run'), [])
 
-    def test_the_key_reaches_the_unit(self):
-        self.assertEqual(env_value((REPO / 'config/woow-cf-tunnel.env.example').read_text(encoding='utf-8'),
-                                   'CF_LOGLEVEL'), 'info')
-        self.assertIn('Environment=CF_LOGLEVEL=@@CF_LOGLEVEL@@',
-                      (REPO / 'quadlet/woow-cf-tunnel.container').read_text(encoding='utf-8').splitlines())
-        self.assertIn('CF_LOGLEVEL', (REPO / 'quadlet/render-vars').read_text(encoding='utf-8').split())
+    def test_old_failed_retry_cannot_run_removed_installer(self):
+        box = Sandbox(self)
+        path = box.home / ENV
+        path.write_text(path.read_text(encoding='utf-8').replace('CF_LOGLEVEL=info', 'CF_LOGLEVEL=debug'), encoding='utf-8')
+        original = path.read_text(encoding='utf-8')
+        state = box.home / '.local/state' / APP
+        state.mkdir(parents=True, exist_ok=True)
+        old = {'id': 'legacy-1', 'kind': 'settings', 'changes': ['log_level'],
+               'install': True, 'restart': [], 'state': 'failed'}
+        (state/'settings-apply.json').write_text(json.dumps(old), encoding='utf-8')
+        code, result, out = box.settings('apply', stdin=json.dumps({'id': 'legacy-1', 'confirm': True}))
+        self.assertEqual(code, 0, out)
+        self.assertTrue(result['started'])  # Shared engine accepts the old plan; the runner must fail closed.
+        code, result = box.run_background()
+        self.assertNotEqual(code, 0)
+        self.assertEqual((result['state'], result['code']), ('failed', 'failed'))
+        self.assertEqual(path.read_text(encoding='utf-8'), original)
 
-    def test_install_records_the_package_dir(self):
+    def test_install_still_records_the_package_dir(self):
         text = (REPO / 'scripts/install.sh').read_text(encoding='utf-8')
         self.assertIn('package-dir', text)
         self.assertIn('((dry)) || record_package_dir', text)
 
-
-class SettingsApplyScript(unittest.TestCase):
-    """scripts/settings-apply.sh (install.argv) picks the package's own apply path. Its neighbours are recorders
-    here; tests/harness runs it against the real install.sh and upgrade.sh with mocked podman and systemd."""
-
-    def run_apply(self, state, *, installed=True, args=()):
-        root = Path(tempfile.mkdtemp(prefix='settings-apply-test.'))
-        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        scripts, bindir, home = root / 'scripts', root / 'bin', root / 'home'
-        for directory in (scripts, bindir, home):
-            directory.mkdir(parents=True)
-        shutil.copy2(SETTINGS_APPLY, scripts / 'settings-apply.sh')
-        for name in ('upgrade.sh', 'install.sh'):
-            (scripts / name).write_text(RECORDER_SH, encoding='utf-8')
-            (scripts / name).chmod(0o755)
-        (bindir / 'systemctl').write_text(FAKE_SYSTEMCTL, encoding='utf-8')
-        (bindir / 'systemctl').chmod(0o755)
-        if installed:
-            quadlet = home / '.config/containers/systemd'
-            quadlet.mkdir(parents=True)
-            (quadlet / 'woow-cf-tunnel.container').write_text('[Container]\n', encoding='utf-8')
-        record = root / 'record.txt'
-        env = {'HOME': str(home), 'PATH': f'{bindir}:/usr/bin:/bin', 'LANG': 'C.UTF-8', 'UNIT_STATE': state,
-               'SYSTEMCTL_LOG': str(root / 'systemctl.log'), 'RECORD_FILE': str(record),
-               'WOOW_SETTINGS_CHANGES': 'log_level'}
-        result = subprocess.run(['bash', str(scripts / 'settings-apply.sh'), *args], env=env, capture_output=True,
-                                text=True, timeout=60)
-        return result, [(Path(r['script']).name, r['args']) for r in records(record)]
-
-    def test_a_running_tunnel_goes_through_upgrade(self):
-        for state in ('active', 'activating', 'reloading'):
-            result, ran = self.run_apply(state)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(ran, [('upgrade.sh', [])], state)
-
-    def test_a_stopped_tunnel_stays_stopped(self):
-        for state in ('inactive', 'failed', ''):
-            result, ran = self.run_apply(state)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(ran, [('install.sh', ['--no-start'])], state)
-
-    def test_before_the_first_install_nothing_runs(self):
-        result, ran = self.run_apply('inactive', installed=False)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(ran, [])
-        self.assertIn('not installed yet', result.stdout)
-
-    def test_it_takes_no_options(self):
-        result, ran = self.run_apply('active', args=('--allow-dirty',))
-        self.assertEqual((result.returncode, ran), (64, []))
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
