@@ -135,8 +135,10 @@ Consequently, selecting `info` in the GUI still uses a non-`info` legacy fallbac
 owner who wants `info` must deliberately update that env value and apply it through the
 normal package upgrade. No existing value is migrated or removed automatically.
 
-A queued or retried settings job from the previous draft cannot apply after this update:
-it fails because this version declares no settings installer. The saved env value remains.
+When this version's runner processes a queued or retried settings job from the previous
+draft, it fails because this version declares no settings installer; the saved env value
+remains. A job already running old code is not cancelled and may still complete; coordinate
+the upgrade after that job finishes.
 
 ### Open the GUI
 

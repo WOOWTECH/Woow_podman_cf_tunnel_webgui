@@ -11,8 +11,9 @@
 - Add the shared settings protocol, package discovery and documentation. This package has no
   editable Cockpit fields: manage tunnel settings, including log level, in the app's Config page.
 - Preserve legacy `CF_LOGLEVEL` env values and their existing precedence; no data migration or
-  automatic reset occurs. A queued or retried job from the earlier draft fails without running
-  its former installer; the saved env value remains.
+  automatic reset occurs. When handled by the new runner, a queued or retried job from the
+  earlier draft fails without running its former installer; the saved env value remains. Jobs
+  already running old code are not cancelled and may still complete.
 - Settings tests exercise the empty manifest, rejection of the removed field, preserved env and
   failed old queued request using isolated fake manager commands.
 

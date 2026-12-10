@@ -37,6 +37,15 @@ describe('Config', () => {
   })
   afterEach(() => vi.unstubAllGlobals())
 
+  it('explains log level precedence including the legacy info fallback', async () => {
+    vi.stubGlobal('fetch', backend(baseConfig()))
+    const wrapper = mountConfig()
+    await flushPromises()
+    const help = wrapper.findAll('p').find((p) => p.text().includes('記錄等級的優先順序'))!.text()
+    expect(help).toMatch(/Run Parameters 的 --loglevel 最高.*非 info 等級/)
+    expect(help).toContain('選 info 時才使用既有 env 檔的 CF_LOGLEVEL')
+  })
+
   it('sends run parameters as a list and Save & Apply as ?restart=true', async () => {
     const fetchMock = backend(baseConfig({ run_parameters: ['--protocol=http2'] }))
     vi.stubGlobal('fetch', fetchMock)
