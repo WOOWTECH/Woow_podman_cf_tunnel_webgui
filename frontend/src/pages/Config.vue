@@ -170,6 +170,10 @@
             >
               <option v-for="lvl in LOG_LEVELS" :key="lvl" :value="lvl">{{ lvl }}</option>
             </select>
+            <p class="mt-1 text-xs text-gray-400">
+              記錄等級的優先順序：Run Parameters 的 --loglevel 最高，其次是這裡選擇的非 info 等級；
+              這裡選 info 時才使用既有 env 檔的 CF_LOGLEVEL。
+            </p>
           </div>
 
           <!-- Run Parameters -->

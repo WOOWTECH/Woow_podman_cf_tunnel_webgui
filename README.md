@@ -109,12 +109,36 @@ The image is **built locally** from this checkout and tagged
 | `CF_DATA_VOLUME` | `cf_data` | the volume to adopt or create (existing deployments keep theirs) |
 | `UVICORN_PORT` | `18000` | GUI/API port; the unit always binds it to 127.0.0.1 |
 | `CF_METRICS_ADDR` | `127.0.0.1:20241` | cloudflared `--metrics`; must stay on loopback |
+| `CF_LOGLEVEL` | `info` | cloudflared `--loglevel` (`debug`, `info`, `warn`, `error`, `fatal`) legacy fallback when the GUI log level is `info`; see [Settings page](#settings-page-cockpit) |
 | `AUTH_LISTEN` | `127.0.0.1:8888` | optional Basic-auth proxy listen address |
 | `AUTH_HTPASSWD` | `%h/.config/woow-cf-tunnel/htpasswd` | its password file |
 
 Values are rendered into the unit files at install time (decision D2); the containers never
 read this file. After editing it, run `scripts/upgrade.sh` (tunnel) or `scripts/install.sh`
 (auth proxy).
+
+### Settings page (Cockpit)
+
+The WOOWTECH Cockpit page **Tools → Applications → Cloudflare Tunnel → Settings** shows the
+package's own settings, the version and these documents. It finds this checkout through
+`~/.config/woow-cf-tunnel/package-dir` (every `scripts/install.sh` run except `--dry-run`
+writes it) and runs `scripts/settings.py` as you, never as root. `scripts/settings.py` only
+starts the shared settings engine `scripts/lib/woow_app_settings.py` (protocol v2, vendored
+byte-identical from WOOWTECH/Woow_cockpit `app-settings/`; do not edit it here), and
+`config/settings.json` declares the fields.
+
+This package exposes no editable Cockpit settings. Manage the tunnel token, routes, run
+parameters and log level in the app's Config page. For compatibility, an existing
+`CF_LOGLEVEL` remains in the env file and is rendered unchanged: a `--loglevel` run
+parameter wins, then a GUI value other than `info`, then the legacy `CF_LOGLEVEL`.
+Consequently, selecting `info` in the GUI still uses a non-`info` legacy fallback; an
+owner who wants `info` must deliberately update that env value and apply it through the
+normal package upgrade. No existing value is migrated or removed automatically.
+
+When this version's runner processes a queued or retried settings job from the previous
+draft, it fails because this version declares no settings installer; the saved env value
+remains. A job already running old code is not cancelled and may still complete; coordinate
+the upgrade after that job finishes.
 
 ### Open the GUI
 
@@ -311,9 +335,10 @@ Running any script out of a host's pre-Quadlet deployment tree is refused outrig
 ```
 quadlet/          woow-cf-tunnel.container, woow-cf-tunnel-data.volume, render-vars
 quadlet/optional/ woow-cf-tunnel-auth.container (Basic-auth proxy)
-config/           woow-cf-tunnel.env.example, auth/auth-nginx.conf
+config/           woow-cf-tunnel.env.example, auth/auth-nginx.conf, settings.json (settings page)
 scripts/          install, upgrade, uninstall, backup, restore, migrate-legacy,
-                  auth-passwd, healthcheck.py, render-args.sh, lib/
+                  auth-passwd, healthcheck.py, render-args.sh, settings.py,
+                  lib/ (quadlet-lib, cf-gate, woow_app_settings.py)
 backend/          FastAPI app: routers/{config,tunnel,logs,health,setup},
                   services/{process_manager,cloudflared_cli,token_store,config_builder,
                   config_manager,instances,validator}
@@ -332,7 +357,7 @@ copied here, never which version it actually is.
 ```bash
 tests/dryrun.sh            # render + podman 4.9.3 generator + systemd-analyze + invariants
 tests/harness/run-all.sh   # install/migrate/upgrade/uninstall against mocked podman+systemd
-python -m pytest -m "not e2e" -q
+python -m pytest -m "not e2e" -q   # includes tests/test_app_settings.py (the settings page contract)
 tests/smoke.sh             # against a real install
 ```
 

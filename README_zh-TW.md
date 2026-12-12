@@ -101,11 +101,31 @@ unit 以 `Pull=never` 釘死該標籤（決策 D3）。之後改由 CI 發佈到
 | `CF_DATA_VOLUME` | `cf_data` | 要沿用或建立的 volume（既有部署沿用原本那個） |
 | `UVICORN_PORT` | `18000` | 介面/API 連接埠；unit 一律綁在 127.0.0.1 |
 | `CF_METRICS_ADDR` | `127.0.0.1:20241` | cloudflared `--metrics`，必須留在 loopback |
+| `CF_LOGLEVEL` | `info` | cloudflared `--loglevel`（`debug`、`info`、`warn`、`error`、`fatal`），網頁介面記錄等級為 `info` 時使用的舊版相容後備值；見[設定頁](#設定頁cockpit) |
 | `AUTH_LISTEN` | `127.0.0.1:8888` | 選配 Basic-auth 代理的監聽位址 |
 | `AUTH_HTPASSWD` | `%h/.config/woow-cf-tunnel/htpasswd` | 其密碼檔 |
 
 這些值在安裝時寫進 unit 檔（決策 D2），容器本身不會讀這個檔案。改完之後，
 執行 `scripts/upgrade.sh`（隧道）或 `scripts/install.sh`（驗證代理）套用。
+
+### 設定頁（Cockpit）
+
+WOOWTECH Cockpit 的「**工具 → 應用軟體 → Cloudflare Tunnel → 設定**」會顯示這個套件自己的設定、
+版本與這份說明。它透過 `~/.config/woow-cf-tunnel/package-dir` 找到這個 checkout（每次執行
+`scripts/install.sh` 都會寫入，`--dry-run` 除外），並以你的帳號（不是 root）執行
+`scripts/settings.py`。`scripts/settings.py` 只負責啟動共用的設定引擎
+`scripts/lib/woow_app_settings.py`（協定 v2，從 WOOWTECH/Woow_cockpit 的 `app-settings/`
+逐位元組複製，請勿在這裡修改），欄位寫在 `config/settings.json`。
+
+此套件沒有可由 Cockpit 修改的欄位；Tunnel token、路由、執行參數與記錄等級在應用自己的
+Config 頁管理。為相容既有安裝，原有 `CF_LOGLEVEL` 繼續保留並原樣渲染：優先順序為
+Run Parameters 的 `--loglevel`、非 `info` 的網頁設定、舊版 `CF_LOGLEVEL`。因此既有後備值
+不是 `info` 時，網頁選 `info` 仍會使用該後備值；如要改成 `info`，需由擁有者自行更新 env
+並依正常套件升級流程套用。本版本不自動移轉或刪除既有值。
+
+舊版草稿的排隊作業或重新套用若由本版 runner 處理，因本版沒有對應的安裝程式設定而失敗，
+不會執行舊的套用腳本；已保存的 env 值保留。已在執行舊程式的作業不會被取消，仍可能完成；
+請等該作業結束後再安排升級。
 
 ### 開啟介面
 
@@ -248,9 +268,10 @@ scripts/migrate-legacy.sh --rollback    # 清理前都還可以手動回滾
 ```
 quadlet/          woow-cf-tunnel.container、woow-cf-tunnel-data.volume、render-vars
 quadlet/optional/ woow-cf-tunnel-auth.container（Basic-auth 代理）
-config/           woow-cf-tunnel.env.example、auth/auth-nginx.conf
+config/           woow-cf-tunnel.env.example、auth/auth-nginx.conf、settings.json（設定頁）
 scripts/          install、upgrade、uninstall、backup、restore、migrate-legacy、
-                  auth-passwd、healthcheck.py、render-args.sh、lib/
+                  auth-passwd、healthcheck.py、render-args.sh、settings.py、
+                  lib/（quadlet-lib、cf-gate、woow_app_settings.py）
 backend/          FastAPI：routers/{config,tunnel,logs,health,setup}、
                   services/{process_manager,cloudflared_cli,token_store,config_builder,
                   config_manager,instances,validator}
@@ -268,7 +289,7 @@ CI 會比對雜湊（決策 D8）。請勿在這裡修改它。`scripts/lib/quad
 ```bash
 tests/dryrun.sh            # 套值 + podman 4.9.3 產生器 + systemd-analyze + 不變條件
 tests/harness/run-all.sh   # 以模擬的 podman/systemd 跑 install/migrate/upgrade/uninstall
-python -m pytest -m "not e2e" -q
+python -m pytest -m "not e2e" -q   # 含 tests/test_app_settings.py（設定頁合約）
 tests/smoke.sh             # 針對實際安裝
 ```
 

@@ -1,0 +1,27 @@
+{
+  "schema": 2,
+  "app": "woow-cf-tunnel",
+  "title": "Cloudflare Tunnel",
+  "env_file": ".config/woow-cf-tunnel/woow-cf-tunnel.env",
+  "quadlet_app": "woow-cf-tunnel",
+  "version": [
+    {
+      "file": "VERSION"
+    },
+    {
+      "changelog": "CHANGELOG.md"
+    },
+    {
+      "git": "describe"
+    }
+  ],
+  "docs": {
+    "guide": "README_zh-TW.md",
+    "changelog": "CHANGELOG.md",
+    "homepage": "https://github.com/WOOWTECH/Woow_podman_cf_tunnel_webgui"
+  },
+  "units": [
+    "woow-cf-tunnel.service"
+  ],
+  "fields": []
+}

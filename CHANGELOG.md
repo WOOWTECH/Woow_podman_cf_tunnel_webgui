@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.0 — Cockpit settings protocol
+
+- Add the shared settings protocol, package discovery and documentation. This package has no
+  editable Cockpit fields: manage tunnel settings, including log level, in the app's Config page.
+- Settings engine 2.0.4 candidate: refuse settings, actions and retries when systemd state cannot
+  be confirmed, before writing settings or starting a job; pinned by SHA-256.
+- Settings engine 2.0.3 candidate (Woow_cockpit commit `07c1731e0087e78274d846d540e377fc8159e379`):
+  bound replay checks the observed run ID under the settings lock; new run IDs include random
+  entropy. Legacy unbound replay remains available to old clients.
+- Preserve legacy `CF_LOGLEVEL` env values and their existing precedence; no data migration or
+  automatic reset occurs. When handled by the new runner, a queued or retried job from the
+  earlier draft fails without running its former installer; the saved env value remains. Jobs
+  already running old code are not cancelled and may still complete.
+- Settings tests exercise the empty manifest, rejection of the removed field, preserved env and
+  failed old queued request using isolated fake manager commands.
+
 ## 1.2.1 — PaaS routes without Access seats
 
 - A subscription with zero Access seats can now link when its routes are explicitly public. Each protected route still requires an Access seat, a login method and a specific email allow policy.

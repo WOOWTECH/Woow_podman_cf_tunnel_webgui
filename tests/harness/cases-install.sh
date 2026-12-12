@@ -236,6 +236,36 @@ case_uninstall_runs_over_a_loopback_tailnet_session() {
   return "$A_FAILS"
 }
 
+# ---- the Cockpit settings page (scripts/settings.py, config/settings.json) -----------------
+# It finds this checkout through ~/.config/woow-cf-tunnel/package-dir; --dry-run writes nothing.
+case_install_records_the_package_dir() {
+  sandbox package-dir
+  env_file
+  t "$R/scripts/install.sh" --dry-run
+  tnot test -e "$HOME/.config/woow-cf-tunnel/package-dir"
+  t "$R/scripts/install.sh"
+  t test "$(cat "$HOME/.config/woow-cf-tunnel/package-dir")" = "$(cd "$R" && pwd -P)"
+  t test "$(stat -c %a "$HOME/.config/woow-cf-tunnel/package-dir")" = 600
+  return "$A_FAILS"
+}
+
+# 記錄等級 (CF_LOGLEVEL) reaches the unit. An env file from before the setting renders info,
+# what cloudflared ran with until now; a level cloudflared refuses is refused before anything
+# is staged.
+case_install_renders_the_log_level() {
+  sandbox log-level
+  env_file
+  set_env CF_LOGLEVEL debug
+  t "$R/scripts/install.sh" --stage
+  t has_line 'Environment=CF_LOGLEVEL=debug' "$(STAGED)/woow-cf-tunnel.container"
+  sed -i '/^CF_LOGLEVEL=/d' "$HOME/.config/woow-cf-tunnel/woow-cf-tunnel.env"
+  t "$R/scripts/install.sh" --stage
+  t has_line 'Environment=CF_LOGLEVEL=info' "$(STAGED)/woow-cf-tunnel.container"
+  printf 'CF_LOGLEVEL=verbose\n' >>"$HOME/.config/woow-cf-tunnel/woow-cf-tunnel.env"
+  tnot "$R/scripts/install.sh" --stage
+  return "$A_FAILS"
+}
+
 # shellcheck disable=SC2034 # read by run-all.sh
 INSTALL_CASES=(
   case_install_first_run_creates_env_and_stops
@@ -253,4 +283,6 @@ INSTALL_CASES=(
   case_uninstall_purge_with_no_metrics_endpoint
   case_uninstall_refuses_over_a_tunnel_ssh_session
   case_uninstall_runs_over_a_loopback_tailnet_session
+  case_install_records_the_package_dir
+  case_install_renders_the_log_level
 )
