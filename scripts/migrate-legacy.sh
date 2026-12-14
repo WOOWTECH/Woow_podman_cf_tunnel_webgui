@@ -298,6 +298,11 @@ rollback() {
     ((n >= 1)) && cf_gui_ok "$LEGACY_GUI_PORT" && break
     sleep "$POLL"
   done
+  if ! cf_restore_package_dir; then
+    cf_phase rollback_failed
+    cf_result "ROLLBACK_FAILED ($reason): could not restore the Cockpit checkout"
+    exit 3
+  fi
   if ((n >= 1)); then
     cf_phase rolled_back
     cf_result "ROLLED_BACK ($reason); $LEGACY_UNIT active and enabled, readyConnections=$n"
@@ -329,6 +334,7 @@ cmd_watchdog() {
   trap 'cf_log "signal received"; exit 143' TERM INT HUP
   unset QL_HOLD_UNITS # this watchdog is the one place that starts the new tunnel unit
   ql_lock "$CF_APP"
+  cf_original_package_dir || ql_die "Cockpit checkout changed since preparation"
 
   local n waited=0 frag
   n=$(cf_ready_conns)
@@ -368,6 +374,9 @@ cmd_watchdog() {
   cf_run ql_apply_units "$CF_APP" "$NEW_UNIT" $EXTRA_UNITS || rollback "starting $NEW_UNIT failed"
 
   cf_gate_and_soak rollback
+  if ! cf_original_package_dir || ! cf_write_package_dir <<<"$CF_CHECKOUT"; then
+    rollback "cannot publish the Cockpit checkout"
+  fi
   cf_phase committed
   cf_result "SUCCESS: $NEW_UNIT serves the tunnel (config v$BASELINE_VERSION); $LEGACY_UNIT disabled, file kept; backup in $BACKUP_DIR"
   exit 0
@@ -398,6 +407,7 @@ cmd_manual_rollback() {
     ql_die "the watchdog of $RUN is still running; ask it to roll back with: $0 abort $RUN"
   fi
   ql_lock "$CF_APP"
+  cf_check_manual_rollback
   PHASE=manual
   rollback "manual rollback requested"
 }

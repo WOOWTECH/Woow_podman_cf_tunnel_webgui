@@ -12,6 +12,7 @@ valid_htpasswd() {
 case_install_first_run_creates_env_and_stops() {
   sandbox first-run
   t "$R/scripts/install.sh"
+  tnot test -e "$HOME/.config/woow-cf-tunnel/package-dir"
   t test "$(stat -c %a "$HOME/.config/woow-cf-tunnel/woow-cf-tunnel.env")" = 600
   tnot test -e "$(QDIR)/woow-cf-tunnel.container"
   t test "$(calls 'podman build')" = 0
@@ -241,11 +242,20 @@ case_uninstall_runs_over_a_loopback_tailnet_session() {
 case_install_records_the_package_dir() {
   sandbox package-dir
   env_file
+  local pointer=$HOME/.config/woow-cf-tunnel/package-dir
   t "$R/scripts/install.sh" --dry-run
-  tnot test -e "$HOME/.config/woow-cf-tunnel/package-dir"
+  t "$R/scripts/install.sh" --stage
+  tnot test -e "$pointer"
+  echo '/old checkout' >"$pointer"
+  tnot "$R/scripts/install.sh" --stage --image localhost/woow-cf-tunnel:missing
+  tnot "$R/scripts/install.sh" --image localhost/woow-cf-tunnel:missing
+  t has_line '/old checkout' "$pointer"
+  t "$R/scripts/install.sh" --no-start
+  t has_line "$(cd "$R" && pwd -P)" "$pointer"
+  rm -f "$pointer"
   t "$R/scripts/install.sh"
-  t test "$(cat "$HOME/.config/woow-cf-tunnel/package-dir")" = "$(cd "$R" && pwd -P)"
-  t test "$(stat -c %a "$HOME/.config/woow-cf-tunnel/package-dir")" = 600
+  t has_line "$(cd "$R" && pwd -P)" "$pointer"
+  t test "$(stat -c %a "$pointer")" = 600
   return "$A_FAILS"
 }
 

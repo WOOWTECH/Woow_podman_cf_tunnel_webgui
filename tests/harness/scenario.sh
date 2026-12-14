@@ -7,7 +7,7 @@
 #
 #   scenario.sh migrate <scenario> <mode>   modes: direct swap sigterm abort
 #                                                  soak_restart soak_lost postcommit_rollback
-#   scenario.sh upgrade <scenario> <mode>   modes: direct swap
+#   scenario.sh upgrade <scenario> <mode>   modes: direct swap postcommit_rollback
 # Scenarios pick the mock behaviour: happy, never_ready, version_changed, public_mismatch,
 # unhealthy, broken_config, legacy_unhealthy, tunnel_session, tailnet_session, openclaw,
 # openclaw_always, bad_image, noop.
@@ -29,6 +29,44 @@ export MOCK_SCENARIO=$sc
 export GATE_TIMEOUT=8 POLL=1 SOAK_SECONDS=${SOAKS:-4} SOAK_POLL=1 LEGACY_READY_TIMEOUT=6 \
   RESTORE_TIMEOUT=6 CURL_PUBLIC_TIMEOUT=1 EXPECT_CONNS=4 MOCK_WARMUP=2
 RUN=''
+pointer=$HOME/.config/woow-cf-tunnel/package-dir
+pointer_state() {
+  if [[ ! -e $pointer ]]; then echo absent
+  elif cmp -s "$pointer" - <<<"$R" && [[ $(stat -c %a "$pointer") == 600 ]]; then echo checkout
+  elif cmp -s "$pointer" - <<<'/old checkout'; then echo previous
+  elif cmp -s "$pointer" - <<<'/another checkout'; then echo another
+  else echo other
+  fi
+}
+
+# Rejected requests must not touch the service, its files or the transaction record.
+refuse_rollback() {
+  local before writes rc=0
+  before=$(sha256sum "$RUN/PHASE" "$RUN/RESULT" "$(QDIR)/woow-cf-tunnel.container") || return 1
+  writes=$(calls 'systemctl --user (start|restart|stop|enable|disable|daemon-reload)|podman rm ')
+  bash "$cli" --rollback "$RUN" >>"$RUN/direct.log" 2>&1 || rc=$?
+  [[ $rc == 1 && $writes == "$(calls 'systemctl --user (start|restart|stop|enable|disable|daemon-reload)|podman rm ')" ]] &&
+    sha256sum -c --status <<<"$before"
+}
+
+check_rollback_guard() {
+  local previous=$RUN/package-dir.old other=$RUN/package-dir.absent
+  if [[ ! -f $previous ]]; then previous=$RUN/package-dir.absent; other=$RUN/package-dir.old; fi
+  echo '/another checkout' >"$pointer"
+  refuse_rollback && cmp -s "$pointer" - <<<'/another checkout' || return 1
+  rm -f "$pointer"
+  refuse_rollback || return 1
+  echo "$R" >"$pointer"
+  mv "$previous" "$RUN/saved"
+  refuse_rollback || return 1
+  mv "$RUN/saved" "$previous"
+  touch "$other"
+  refuse_rollback || return 1
+  rm "$other"
+  echo pre >"$RUN/PHASE"
+  refuse_rollback || return 1
+  echo committed >"$RUN/PHASE"
+}
 
 wait_phase() { # wait_phase <phase> <run>
   local n=0
@@ -43,6 +81,7 @@ wait_pid() { while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; }
 report() {
   local q
   q=$(QDIR)
+  echo "  pointer_after=$(pointer_state)"
   printf '  phase=%s\n  result=%s\n' "$(cat "$RUN/PHASE" 2>/dev/null)" "$(cat "$RUN/RESULT" 2>/dev/null)"
   printf '  legacy_container=%s legacy_policy=%s capture=%s\n' \
     "$([[ -e $MOCK_STATE/legacy_container ]] && echo present || echo removed)" \
@@ -97,6 +136,7 @@ if [[ $kind == migrate ]]; then
   [[ $sc == tailnet_session ]] && export SSH_CONNECTION="127.0.0.1 55996 127.0.0.1 22" MOCK_SSH_CARRIER=tailscaled
   pf=$(bash "$R/scripts/migrate-legacy.sh" preflight "${pf_args[@]}" 2>&1)
   RUN=$(sed -n 's/^preflight OK. RUN=//p' <<<"$pf")
+  echo "  pointer_prepared=$(pointer_state)"
   grep -E "rollback shape:|rollback copy:" <<<"$pf" | sed "s/^ *//;s/^/  /"
   if [[ -z $RUN ]]; then
     echo "  preflight refused"
@@ -118,7 +158,10 @@ else
     MOCK_BAD_IMAGE=$(image_ref)
     export MOCK_BAD_IMAGE
   fi
+  # Distinguish the previously installed checkout from the pending and frozen paths.
+  if [[ $sc == absent ]]; then rm -f "$pointer"; else echo '/old checkout' >"$pointer"; fi
   up=$(bash "$R/scripts/upgrade.sh" --prepare-only 2>&1)
+  echo "  pointer_prepared=$(pointer_state)"
   RUN=$(sed -n 's/^upgrade: RUN=//p' <<<"$up")
   if [[ -z $RUN ]]; then
     echo "  no upgrade run started (old=$old_image)"
@@ -136,7 +179,19 @@ case $mode in
   postcommit_rollback)
     bash "$script" __watchdog "$RUN" >>"$RUN/direct.log" 2>&1
     echo "  (watchdog result: $(cat "$RUN/RESULT"))"
-    bash "$R/scripts/$([[ $kind == migrate ]] && echo migrate-legacy.sh || echo upgrade.sh)" --rollback "$RUN" >>"$RUN/direct.log" 2>&1 ;;
+    echo "  pointer_committed=$(pointer_state)"
+    cli="$R/scripts/$([[ $kind == migrate ]] && echo migrate-legacy.sh || echo upgrade.sh)"
+    case $sc in
+      happy) check_rollback_guard || exit 1; echo "  rollback_guard=pass" ;;
+      historical)
+        sed -i '/^CF_CHECKOUT=/d' "$RUN/run.env"
+        rm "$RUN/package-dir.old"
+        echo '/another checkout' >"$pointer" ;;
+      interrupted)
+        echo installing >"$RUN/PHASE"
+        cp "$RUN/package-dir.old" "$pointer" ;;
+    esac
+    bash "$cli" --rollback "$RUN" >>"$RUN/direct.log" 2>&1 ;;
   sigterm | abort | soak_restart | soak_lost)
     bash "$script" __watchdog "$RUN" >>"$RUN/direct.log" 2>&1 &
     pid=$!

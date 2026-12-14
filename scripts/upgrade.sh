@@ -174,6 +174,11 @@ rollback() {
     fi
     sleep "$POLL"
   done
+  if ! cf_restore_package_dir; then
+    cf_phase rollback_failed
+    cf_result "ROLLBACK_FAILED ($reason): could not restore the Cockpit checkout"
+    exit 3
+  fi
   if ((n >= 1)); then
     cf_phase rolled_back
     cf_result "ROLLED_BACK ($reason); the previous units are installed and running again"
@@ -204,6 +209,7 @@ cmd_watchdog() {
   trap 'cf_log "signal received"; exit 143' TERM INT HUP
   unset QL_HOLD_UNITS # this watchdog is the one place that restarts the tunnel unit
   ql_lock "$CF_APP"
+  cf_original_package_dir || ql_die "Cockpit checkout changed since preparation"
 
   cf_phase installing
   cf_run ql_install_files "$RUN/new" "$CF_APP" || rollback "installing the new units failed"
@@ -212,6 +218,9 @@ cmd_watchdog() {
   # shellcheck disable=SC2086 # UNITS is a word list
   cf_run ql_apply_units "$CF_APP" $UNITS || rollback "restarting $UNITS failed"
   cf_gate_and_soak rollback
+  if ! cf_original_package_dir || ! cf_write_package_dir <<<"$CF_CHECKOUT"; then
+    rollback "cannot publish the Cockpit checkout"
+  fi
   cf_phase committed
   cf_result "SUCCESS: $UNITS upgraded and serving; the previous units are kept in $RUN/previous"
   exit 0
@@ -227,6 +236,7 @@ cmd_manual_rollback() {
   fi
   [[ -d $RUN/previous ]] || ql_die "$RUN has no previous/ snapshot"
   ql_lock "$CF_APP"
+  cf_check_manual_rollback
   PHASE=manual
   rollback "manual rollback requested"
 }
