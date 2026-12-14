@@ -121,8 +121,9 @@ read this file. After editing it, run `scripts/upgrade.sh` (tunnel) or `scripts/
 
 The WOOWTECH Cockpit page **Tools → Applications → Cloudflare Tunnel → Settings** shows the
 package's own settings, the version and these documents. It finds this checkout through
-`~/.config/woow-cf-tunnel/package-dir` (every `scripts/install.sh` run except `--dry-run`
-writes it) and runs `scripts/settings.py` as you, never as root. `scripts/settings.py` only
+`~/.config/woow-cf-tunnel/package-dir` and runs `scripts/settings.py` as your account.
+A completed install records the checkout. Staging, migration preflight, a dry run and
+creating just the initial env file leave the current pointer alone. `scripts/settings.py` only
 starts the shared settings engine `scripts/lib/woow_app_settings.py` (protocol v2, vendored
 byte-identical from WOOWTECH/Woow_cockpit `app-settings/`; do not edit it here), and
 `config/settings.json` declares the fields.
@@ -181,6 +182,18 @@ the tunnel from the GUI is undone the same way — on hosts where the tunnel is 
 path, that is the intended bias.
 
 ## Upgrade
+
+Before a remote change, verify independent access and schedule the interruption.
+Record the running unit and image with the [per-instance checks](docs/tunnel-upgrade.md).
+The standard scripts operate on `woow-cf-tunnel` only. A second tunnel using the same
+image needs its own management and rollback procedure.
+
+Keep the old checkout intact and prepare a separate clean one. An in-place Git update
+changes what Cockpit executes even if the path stays the same. `--prepare-only` builds,
+backs up and records a baseline but leaves the Cockpit path unchanged. The watchdog
+publishes the candidate path after its checks. A rollback of a run prepared by 1.3.1
+restores the old pointer or its absence. Check older runs by hand because they lack
+that snapshot.
 
 Change the repo (bump `VERSION`, the pinned `CLOUDFLARED_VERSION`, a unit or a setting),
 commit, then:

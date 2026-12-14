@@ -15,6 +15,7 @@
 
 # shellcheck disable=SC2034 # used by the scripts that source this file
 CF_APP=woow-cf-tunnel
+unset CF_CHECKOUT # historical run.env files did not record the checkout
 : "${NEW_UNIT:=woow-cf-tunnel.service}"
 : "${NEW_CONTAINER:=woow-cf-tunnel}"
 : "${GUI_PORT:=18000}"
@@ -523,6 +524,81 @@ cf_gate_and_soak() {
   return 0
 }
 
+# Cockpit reads one line from package-dir. Keep its snapshot outside the directories
+# passed to ql_install_files. Only the foreground knows the actual checkout: the
+# detached watchdog is a copy under RUN/bin. All writers hold the existing app lock.
+cf_write_package_dir() {
+  local dest=$HOME/.config/$CF_APP/package-dir tmp
+  [[ ! -L $dest && ( ! -e $dest || -f $dest ) ]] || return 1
+  tmp=$(mktemp "$dest.XXXXXX") || return 1
+  if ! cat >"$tmp" || ! mv -fT -- "$tmp" "$dest"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+}
+
+cf_snapshot_package_dir() {
+  local run=$1 dest=$HOME/.config/$CF_APP/package-dir
+  [[ ! -L $dest ]] || return 1
+  if [[ -e $dest ]]; then
+    [[ -f $dest ]] && cp -p -- "$dest" "$run/package-dir.old"
+  else
+    : >"$run/package-dir.absent"
+  fi
+}
+
+cf_valid_package_snapshot() {
+  local old=$RUN/package-dir.old absent=$RUN/package-dir.absent
+  [[ -n ${CF_CHECKOUT:-} && ! -L $old && ! -L $absent &&
+     ( ( -f $old && ! -e $absent ) || ( -f $absent && ! -e $old ) ) ]]
+}
+
+cf_original_package_dir() {
+  local dest=$HOME/.config/$CF_APP/package-dir
+  cf_valid_package_snapshot && [[ ! -L $dest ]] || return 1
+  if [[ -f $RUN/package-dir.old ]]; then
+    [[ -f $dest ]] && cmp -s -- "$RUN/package-dir.old" "$dest"
+  else
+    [[ -f $RUN/package-dir.absent && ! -e $dest ]]
+  fi
+}
+
+cf_selected_package_dir() {
+  local dest=$HOME/.config/$CF_APP/package-dir
+  [[ ! -L $dest && -f $dest ]] && cmp -s -- "$dest" - <<<"$CF_CHECKOUT"
+}
+
+# After taking the lock, refuse stale manual rollbacks before writing even PHASE.
+# A watchdog interrupted mid-swap can leave either side of the atomic rename.
+cf_check_manual_rollback() {
+  [[ -v CF_CHECKOUT ]] || return 0
+  cf_valid_package_snapshot || ql_die "missing or ambiguous Cockpit checkout snapshot"
+  local phase
+  phase=$(cat "$RUN/PHASE") || ql_die "no swap phase recorded"
+  case $phase in
+    committed) ;;
+    installing | restarting | stopping_legacy | starting_new | gating | soaking | rolling_back | rollback_failed)
+      if cf_original_package_dir; then return 0; fi ;;
+    *) ql_die "cannot roll back this swap phase: $phase" ;;
+  esac
+  cf_selected_package_dir || ql_die "this run no longer owns the Cockpit checkout"
+}
+
+cf_restore_package_dir() {
+  local dest=$HOME/.config/$CF_APP/package-dir
+  # A historical run has no reliable evidence of what was there before the swap.
+  [[ -v CF_CHECKOUT ]] || return 0
+  cf_valid_package_snapshot || return 1
+  cf_original_package_dir && return 0
+  # Never undo a later checkout selected by a different run.
+  cf_selected_package_dir || return 1
+  if [[ -f $RUN/package-dir.absent ]]; then
+    rm -f -- "$dest"
+  else
+    cf_write_package_dir <"$RUN/package-dir.old"
+  fi
+}
+
 # ---- run dirs, freeze, detach ---------------------------------------------------------------
 # cf_new_run <prefix>: create $CF_STATE_ROOT/<prefix>-<stamp> (0700); prints it
 cf_new_run() {
@@ -547,7 +623,9 @@ cf_latest_run() {
 cf_write_run_env() {
   local run=$1 v
   shift
-  for v in $CF_RUN_VARS "$@"; do printf '%s=%q\n' "$v" "${!v-}"; done >"$run/run.env"
+  CF_CHECKOUT=$(cd "$HERE/.." && pwd -P) || ql_die "cannot resolve the checkout"
+  cf_snapshot_package_dir "$run" || ql_die "cannot snapshot the Cockpit checkout"
+  for v in $CF_RUN_VARS CF_CHECKOUT "$@"; do printf '%s=%q\n' "$v" "${!v-}"; done >"$run/run.env" || ql_die "cannot write run.env"
   chmod 600 "$run/run.env"
 }
 # cf_freeze <run> <script>: the watchdog runs this copy (and these libs), not the checkout

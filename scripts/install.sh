@@ -23,8 +23,8 @@
 # rewrite its files while it runs: a restart drops the tunnel, which may carry your SSH
 # session. scripts/upgrade.sh applies such changes, detached, with automatic rollback.
 #
-# Every run except --dry-run records this checkout in ~/.config/woow-cf-tunnel/package-dir
-# for the Cockpit settings page (scripts/settings.py).
+# A successful install records this checkout for Cockpit. Staging, dry runs and
+# first-run env creation leave the current settings page in place.
 # shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -42,6 +42,8 @@ REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 ql_require_own_lineage "$REPO" WOOWTECH/Woow_podman_cf_tunnel_webgui
 # shellcheck source=render-args.sh
 . "$REPO/scripts/render-args.sh"
+# shellcheck source=lib/cf-gate.sh
+. "$REPO/scripts/lib/cf-gate.sh"
 
 # ---- per-repo settings -----------------------------------------------------------------
 APP=woow-cf-tunnel
@@ -95,17 +97,6 @@ ql_lock "$APP"
 
 # ---- 2. per-host settings (D2: rendered from the env file, never committed) ---------------
 ql_env_ensure "$REPO/config/$APP.env.example" "$ENV_FILE"
-# The Cockpit settings page (Tools > Applications) finds this checkout through package-dir and
-# runs its scripts/settings.py as this user. upgrade.sh and migrate-legacy.sh stage through
-# this script, so every path that installs from a checkout records it (0600, one line).
-record_package_dir() {
-  local dir=$HOME/.config/$APP
-  [[ -d $dir ]] || return 0
-  if ! (umask 077 && printf '%s\n' "$REPO" >"$dir/package-dir.tmp" && mv -f "$dir/package-dir.tmp" "$dir/package-dir"); then
-    ql_warn "cannot record this checkout in $dir/package-dir (the Cockpit settings page reads it)"
-  fi
-}
-((dry)) || record_package_dir
 if [[ $QL_ENV_CREATED == 1 ]]; then
   ql_info "review $ENV_FILE (CF_DATA_VOLUME must name the volume to adopt), then run $0 again"
   exit 0
@@ -262,6 +253,7 @@ units=("$TUNNEL_UNIT")
 ((auth)) && units+=("$AUTH_UNIT")
 if ((no_start)); then
   systemctl --user daemon-reload
+  cf_write_package_dir <<<"$REPO" || ql_die "units installed but Cockpit checkout could not be recorded"
   ql_info "installed; not started (--no-start). Start with: systemctl --user start ${units[*]}"
   exit 0
 fi
@@ -273,4 +265,5 @@ ql_apply_units "$APP" "${units[@]}"
 if ((!tunnel_up)) || { ((auth)) && [[ -n $changed || $auth_was_up == 0 ]]; }; then
   "$REPO/tests/smoke.sh" || ql_die "smoke checks failed; see: journalctl --user -u $TUNNEL_UNIT -n 100"
 fi
+cf_write_package_dir <<<"$REPO" || ql_die "units installed but Cockpit checkout could not be recorded"
 ql_info "installed. Open the GUI through an SSH port-forward: ssh -L $GUI_PORT:127.0.0.1:$GUI_PORT <this host>, then http://localhost:$GUI_PORT"

@@ -461,10 +461,7 @@ class AppSettingsCompatibility(unittest.TestCase):
         self.assertEqual((result['state'], result['code']), ('failed', 'failed'))
         self.assertEqual(path.read_text(encoding='utf-8'), original)
 
-    def test_install_still_records_the_package_dir(self):
-        text = (REPO / 'scripts/install.sh').read_text(encoding='utf-8')
-        self.assertIn('package-dir', text)
-        self.assertIn('((dry)) || record_package_dir', text)
+    # Actual checkout publication and rollback use the shell harness in tests/harness/.
 
 
 if __name__ == '__main__':

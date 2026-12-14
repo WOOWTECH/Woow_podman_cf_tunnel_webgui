@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.1 — Keep Cockpit on the installed checkout
+
+- Staging, preparing an upgrade and migration preflight leave Cockpit's `package-dir`
+  alone. Direct installation records the checkout after installation. An upgrade or
+  migration publishes it after the watchdog's checks pass. Rollback of a new run
+  recovers the previous setting, including its absence.
+- Add a read-only check for a named rootless Quadlet, its running container and the
+  full local image ID. The same image can serve multiple tunnels. The installation
+  and rollback scripts still manage only the standard WOOW unit.
+
 ## 1.3.0 — Cockpit settings protocol
 
 - Add the shared settings protocol, package discovery and documentation. This package has no

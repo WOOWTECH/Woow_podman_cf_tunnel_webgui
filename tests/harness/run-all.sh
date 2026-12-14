@@ -54,7 +54,7 @@ expect() {
 
 # the legacy -> Quadlet swap: commits
 expect migrate happy direct 'phase=committed'
-expect migrate happy swap 'phase=committed'
+expect migrate happy swap 'phase=committed' 'pointer_prepared=absent' 'pointer_after=checkout'
 expect migrate openclaw direct 'phase=committed' 'auth_active=1' 'new_active=1'
 # the legacy rollback model (STANDARD 7a). openclaw has podman-restart.service enabled, but
 # cf-tunnel-webgui is unless-stopped there, which that unit's filter never matches: the swap
@@ -80,7 +80,8 @@ expect migrate happy sigterm 'ROLLED_BACK \(watchdog exited unexpectedly'
 expect migrate happy soak_restart 'ROLLED_BACK \(woow-cf-tunnel.service restarted during soak'
 SOAKS=10 expect migrate happy soak_lost 'ROLLED_BACK \(tunnel not ready for 3'
 expect migrate never_ready abort 'ROLLED_BACK \(operator abort'
-expect migrate happy postcommit_rollback 'ROLLED_BACK \(manual rollback'
+expect migrate happy postcommit_rollback 'ROLLED_BACK \(manual rollback' \
+  'pointer_prepared=absent' 'pointer_committed=checkout' 'pointer_after=absent' 'rollback_guard=pass'
 # refusals that change nothing
 expect migrate legacy_unhealthy direct 'ABORTED_BEFORE_CHANGE'
 expect migrate broken_config direct 'preflight refused' 'cannot read the ingress config version'
@@ -90,8 +91,15 @@ expect migrate tailnet_session direct 'phase=committed'
 
 # upgrade of an installed woow-cf-tunnel
 expect upgrade happy direct 'phase=committed' 'images: running=new installed=new'
-expect upgrade happy swap 'phase=committed'
-expect upgrade bad_image direct 'ROLLED_BACK \(gate timeout' 'images: running=old installed=old' 'new_active=1'
-expect upgrade noop direct 'no upgrade run started' 'already up to date'
+expect upgrade happy swap 'phase=committed' 'pointer_prepared=previous' 'pointer_after=checkout'
+expect upgrade happy postcommit_rollback 'ROLLED_BACK \(manual rollback' \
+  'pointer_prepared=previous' 'pointer_committed=checkout' 'pointer_after=previous' 'rollback_guard=pass'
+expect upgrade absent postcommit_rollback 'ROLLED_BACK \(manual rollback' \
+  'pointer_prepared=absent' 'pointer_committed=checkout' 'pointer_after=absent'
+expect upgrade historical postcommit_rollback 'ROLLED_BACK \(manual rollback' 'pointer_after=another'
+expect upgrade interrupted postcommit_rollback 'ROLLED_BACK \(manual rollback' 'pointer_after=previous'
+expect upgrade bad_image direct 'ROLLED_BACK \(gate timeout' 'images: running=old installed=old' 'new_active=1' \
+  'pointer_prepared=previous' 'pointer_after=previous'
+expect upgrade noop direct 'no upgrade run started' 'already up to date' 'pointer_prepared=previous'
 
 if ((fails == 0)); then echo "harness: $ran case(s) passed"; else echo "harness: $fails of $ran case(s) failed"; exit 1; fi

@@ -111,9 +111,10 @@ unit 以 `Pull=never` 釘死該標籤（決策 D3）。之後改由 CI 發佈到
 ### 設定頁（Cockpit）
 
 WOOWTECH Cockpit 的「**工具 → 應用軟體 → Cloudflare Tunnel → 設定**」會顯示這個套件自己的設定、
-版本與這份說明。它透過 `~/.config/woow-cf-tunnel/package-dir` 找到這個 checkout（每次執行
-`scripts/install.sh` 都會寫入，`--dry-run` 除外），並以你的帳號（不是 root）執行
-`scripts/settings.py`。`scripts/settings.py` 只負責啟動共用的設定引擎
+版本與這份說明。它透過 `~/.config/woow-cf-tunnel/package-dir` 找到套件目錄，並以你的帳號
+執行 `scripts/settings.py`。直接安裝完成後才會登記路徑。單純建立初始 env、試跑、暫存及
+移轉前檢查都會保留原狀。
+`scripts/settings.py` 只負責啟動共用的設定引擎
 `scripts/lib/woow_app_settings.py`（協定 v2，從 WOOWTECH/Woow_cockpit 的 `app-settings/`
 逐位元組複製，請勿在這裡修改），欄位寫在 `config/settings.json`。
 
@@ -164,6 +165,15 @@ tests/smoke.sh                           # 完整的安裝後檢查
 這是刻意的取捨。
 
 ## 升級
+
+遠端操作前，先確認第二條可用的管理連線與短暫中斷時段，依[逐一核對實例的步驟](docs/tunnel-upgrade.md#繁體中文)
+記錄實際單元和映像。標準腳本只管理 `woow-cf-tunnel`。另一條隧道即使共用映像，也需要它自己的
+管理和回復流程。
+
+保留舊目錄，在另一個乾淨目錄準備新版。若直接在舊目錄更新 Git，路徑雖然相同，Cockpit 執行的
+程式已經變了。`--prepare-only` 仍會建置、備份並記錄基準，但保留設定頁目前的路徑。監看程式
+通過檢查及觀察期後才會登記新路徑。從 1.3.1 準備的交易回復時會還原舊指標，原本沒有指標就恢復為
+不存在。舊交易沒有這項快照，需要另行核對。
 
 修改 repo（調整 `VERSION`、釘選的 `CLOUDFLARED_VERSION`、unit 或設定），commit，然後：
 
